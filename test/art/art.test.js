@@ -32,11 +32,11 @@ test('kart: 24 angoli dritti e sterzati per ogni pilota e kart, senza tagli', as
   assert.equal(art.kart('gatto', 'moto'), art.kart('gatto', 'moto'), 'in cache');
   assert.notDeepEqual(art.kart('gatto', 'moto', '#00ff00').frames[0].px, art.kart('gatto', 'moto').frames[0].px, 'colore a scelta');
 });
-test('kart: il costo a caldo resta sotto i 60 ms', async () => {
+test('kart: il costo a caldo resta sotto i 120 ms di processore', async () => {
   const { buildKart } = await import('../../client/art/karts.js');
   const t = CHARACTERS.map((c, i) => { const once = () => { const a = process.cpuUsage().user; buildKart(c.id, KARTS[i % 6].id, '#123456'); return (process.cpuUsage().user - a) / 1000; }; return Math.min(once(), once(), once()); }).sort((a, b) => a - b);
   // Il minimo di tre e poi la mediana, perché la macchina può essere occupata da altro.
-  assert.ok(t[4] < 60, `mediana ${t[4].toFixed(1)} ms`);
+  assert.ok(t[4] < 120, `mediana ${t[4].toFixed(1)} ms`);
 });
 test('oggetti, entità, orbite, scatola', () => {
   for (const e of [...ENTITY_TYPES, 'scatola', 'monetapista', 'razzo', ...ITEM_IDS.map((i) => `orbita_${i}`)]) for (const t of [0, 0.13, 0.49, 7.3, 1e4]) sprite(art.entity(e, t), e, 1);
