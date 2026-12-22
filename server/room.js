@@ -43,11 +43,13 @@ export class Room {
     if (m) {
       if (m.conn) { const old = m.conn; this.unplug(m); old.close(CLOSE.REPLACED); }
       clearTimeout(m.graceTimer);
+      // Mentre era via il suo posto può averlo preso un altro.
+      if (m.seat < 0 && !m.spect) m.spect = this.players().length >= MAX_KARTS;
     } else {
       // Il posto tenuto a chi è caduto non deve lasciare fuori chi c'è davvero.
       if (this.members.size >= LIMITS.clients) { const gone = [...this.members.values()].find((o) => !o.conn && o.seat < 0); if (gone) this.forget(gone); }
       if (this.members.size >= LIMITS.clients) { conn.close(CLOSE.FULL); return null; }
-      m = { id: this.nextId++, token: randomBytes(16).toString('hex'), name: '', char: '', body: '', ready: false, spect: false, seat: -1, loaded: 0, conn: null, graceTimer: null };
+      m = { id: this.nextId++, token: randomBytes(16).toString('hex'), name: '', char: '', body: '', ready: false, spect: false, seat: -1, loaded: 0, watch: 0, conn: null, graceTimer: null };
       this.members.set(m.id, m);
       this.byToken.set(m.token, m);
       m.spect = this.players().length >= MAX_KARTS;
@@ -57,8 +59,8 @@ export class Room {
     this.pickHost();
     conn.json({ t: 'welcome', v: PROTOCOL, id: m.id, token: m.token, port: this.port(), ...this.addresses() });
     conn.json(this.state());
-    // Chi era in gara ci torna subito; chi è nuovo sceglie se guardare.
-    if (m.seat >= 0 && this.match) this.sendStart(m);
+    // Chi era in gara o la guardava ci torna subito; chi è nuovo sceglie se guardare.
+    if (this.match && (m.seat >= 0 || m.watch === this.raceId)) this.sendStart(m);
     this.publish();
     return m;
   }
@@ -81,7 +83,7 @@ export class Room {
     if (m.seat >= 0 && this.match) this.match.setAway(m.seat, true);
     else this.waitOrForget(m);
     this.pickHost();
-    if (!this.online().length) this.empty();
+    if (!this.online().length && !this.awaited()) this.empty();
     this.checkLoaded();
     this.publish();
   }
@@ -100,7 +102,7 @@ export class Room {
     this.unplug(m);
     this.forget(m);
     conn?.close(code);
-    if (!this.online().length) this.empty();
+    if (!this.online().length && !this.awaited()) this.empty();
     this.checkLoaded();
     this.publish();
   }
@@ -109,6 +111,8 @@ export class Room {
     this.hostId = this.online()[0]?.id ?? null;
   }
   online() { return [...this.members.values()].filter((m) => m.conn); }
+  /** Qualcuno è caduto dalla gara in corso e può ancora rientrare: a chiuderla, se non torna, pensa il tempo di tick(). */
+  awaited() { return !!this.match && [...this.members.values()].some((m) => !m.conn && m.seat >= 0); }
   players() { return this.online().filter((m) => !m.spect); }
 
   // --- messaggi --------------------------------------------------------------------------------------------------
@@ -160,7 +164,8 @@ export class Room {
 
   launch() {
     const { settings: s, cup } = this, seed = (this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0) || 1;
-    const humans = this.players().slice(0, MAX_KARTS);
+    const all = this.players(), humans = all.slice(0, MAX_KARTS);
+    for (const m of all.slice(MAX_KARTS)) { m.spect = true; m.conn.json({ t: 'notice', text: 'I posti in gara sono finiti: questa la guardi.' }); }
     if (!humans.length) { this.toLobby(); return; }
     const people = humans.map((m) => ({ id: `u${m.id}`, name: m.name, char: m.char, body: m.body, bot: false }));
     const bots = makeBots({ humans: people, fill: s.fill, skill: s.skill, seed, keep: cup?.bots });
@@ -188,6 +193,7 @@ export class Room {
   sendStart(m) {
     if (!m.conn) return;
     m.loaded = 0;
+    m.watch = this.raceId;
     this.match.removeViewer(m.conn);
     m.conn.json({ t: 'start', race: this.raceId, config: this.match.race.config, you: m.seat });
   }
@@ -229,12 +235,12 @@ export class Room {
   }
   quitRace(m) {
     this.match.removeViewer(m.conn);
-    m.loaded = 0;
+    m.loaded = 0; m.watch = 0;
     if (m.seat >= 0) this.match.setAway(m.seat, true);
     this.expected.delete(m.id);
     const waiting = this.stage === STAGE.LOADING && this.online().some((o) => this.expected.has(o.id));
     // A gara finita chi esce va solo ai risultati: la chiusura e i punti seguono il loro corso.
-    if (!waiting && !this.watched() && !this.match.finished) this.toLobby();
+    if (!waiting && !this.watched() && !this.awaited() && !this.match.finished) this.toLobby();
     else this.checkLoaded();
   }
 

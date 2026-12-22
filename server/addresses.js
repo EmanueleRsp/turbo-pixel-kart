@@ -3,7 +3,8 @@ import { networkInterfaces } from 'node:os';
 import { readFileSync } from 'node:fs';
 
 const VIRTUAL = /^(lo|docker|br-|veth|virbr|vmnet|vboxnet|vnet|tun|tap|wg|zt|utun|awdl|llw|bridge|cni|flannel|cali|podman|lxc|lxd|incus|kube|nerdctl)|vEthernet|VirtualBox|VMware|Hyper-V|Loopback|WSL/i;
-const isTailscale = (name, ip) => { const [a, b] = ip.split('.').map(Number); return /tailscale/i.test(name) || (a === 100 && b >= 64 && b < 128); };
+// La fascia 100.64/10 è anche di alcuni operatori: su una scheda di rete vera non basta a dire Tailscale.
+const isTailscale = (name, ip) => { const [a, b] = ip.split('.').map(Number); return /tailscale/i.test(name) || (VIRTUAL.test(name) && a === 100 && b >= 64 && b < 128); };
 const isPrivate = (ip) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
 
 /** → {lan:[ip], tailscale:[ip]}; prima gli indirizzi privati, che sono quelli della rete locale. */
@@ -20,12 +21,20 @@ export function findAddresses(ifaces = networkInterfaces()) {
   return { lan, tailscale };
 }
 
+/** La sottorete della prima rete locale, per esempio 192.168.1.0/24. */
+export function lanSubnet(ifaces = networkInterfaces()) {
+  const ip = findAddresses(ifaces).lan[0], a = Object.values(ifaces).flat().find((e) => e?.address === ip);
+  if (!a?.netmask) return null;
+  const mask = a.netmask.split('.').map(Number), bits = mask.reduce((n, m) => n + m.toString(2).replace(/0/g, '').length, 0);
+  return `${ip.split('.').map((n, i) => n & mask[i]).join('.')}/${bits}`;
+}
+
 const read = (path) => { try { return readFileSync(path, 'utf8'); } catch { return ''; } };
-/** Suggerimento per il firewall, senza privilegi: su Linux basta leggere la configurazione. */
-export function firewallHint(port, platform = process.platform, readText = read) {
+/** Suggerimento per il firewall, aperto solo alla rete locale e senza privilegi: su Linux basta leggere la configurazione. */
+export function firewallHint(port, platform = process.platform, readText = read, subnet = lanSubnet()) {
   if (platform === 'win32') return 'Se Windows chiede il permesso per Node.js, consenti le reti private.';
   if (platform === 'darwin') return 'Se il Mac chiede di accettare connessioni in entrata per node, consenti.';
-  if (/^\s*ENABLED\s*=\s*yes/im.test(readText('/etc/ufw/ufw.conf'))) return `Il firewall è attivo. Se gli altri non entrano: sudo ufw allow ${port}/tcp`;
-  if (readText('/run/firewalld.pid') || readText('/var/run/firewalld.pid')) return `Il firewall è attivo. Se gli altri non entrano: sudo firewall-cmd --add-port=${port}/tcp`;
+  if (/^\s*ENABLED\s*=\s*yes/im.test(readText('/etc/ufw/ufw.conf'))) return `Il firewall è attivo. Se gli altri non entrano: sudo ufw allow ${subnet ? `from ${subnet} to any port ${port} proto tcp` : `${port}/tcp`}`;
+  if (readText('/run/firewalld.pid') || readText('/var/run/firewalld.pid')) return `Il firewall è attivo. Se gli altri non entrano: sudo firewall-cmd ${subnet ? `--add-rich-rule='rule family=ipv4 source address=${subnet} port port=${port} protocol=tcp accept'` : `--add-port=${port}/tcp`}`;
   return `Se gli altri non entrano, controlla che il firewall lasci passare la porta ${port}.`;
 }

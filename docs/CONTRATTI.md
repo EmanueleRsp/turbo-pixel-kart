@@ -182,7 +182,7 @@ Dopo una gara in rete `main.js` torna alla stessa schermata lobby (la connession
 
 ## 8. Rete: `server/`, `shared/net/`, `client/net/`
 Server autorevole a 60 tick che fa girare lo stesso `createRace`; istantanee a 30 Hz; il client prevede il proprio kart (`stepKart`) e riconcilia,
-interpola gli altri ~80 ms indietro. Una sala per server: il primo entrato è l'ospite e sceglie modo (gara singola, coppa, battaglia), pista, cilindrata, bot, oggetti, specchio;
+e mostra gli altri nello stesso istante, estrapolandoli; chi guarda soltanto li vede interpolati. Una sala per server: il primo entrato è l'ospite e sceglie modo (gara singola, coppa, battaglia), pista, cilindrata, bot, oggetti, specchio;
 gli altri scelgono pilota e kart e si dichiarano pronti. Chi si scollega in gara diventa bot e può rientrare col suo gettone; chi arriva a gara iniziata guarda e gioca la successiva.
 Il server stampa gli indirizzi LAN e li mostra nella lobby. Il server non si fida di nulla: valida, limita dimensione e frequenza dei messaggi, non serve file fuori da client/ e shared/.
 

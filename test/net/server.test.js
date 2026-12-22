@@ -1,15 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import { createRace } from '../../shared/sim/race.js';
-import { createGameServer } from '../../server/app.js';
-import { findAddresses, firewallHint } from '../../server/addresses.js';
-import { STAGE, CLOSE, cleanName, mergeSettings, DEFAULT_SETTINGS, encodeInputs, decodeInputs } from '../../shared/net/protocol.js';
+import { createGameServer, trustedHost } from '../../server/app.js';
+import { Match } from '../../server/match.js';
+import { findAddresses, firewallHint, lanSubnet } from '../../server/addresses.js';
+import { STAGE, CLOSE, cleanName, mergeSettings, DEFAULT_SETTINGS, PROTOCOL, encodeInputs, decodeInputs } from '../../shared/net/protocol.js';
 import { createTestClient, stopAll } from './client.js';
 import { sleep, until } from './helpers.js';
 
@@ -52,7 +54,10 @@ test('indirizzi: reti virtuali ignorate, Tailscale a parte', () => {
   const r = findAddresses({ lo: a('127.0.0.1', true), docker0: a('172.17.0.1'), 'br-1f4': a('172.20.0.1'), veth1: a('172.21.0.1'), eno1: a('172.16.8.20'), wlp9: a('192.168.1.5'),
     tailscale0: a('100.121.1.2'), 'vEthernet (WSL)': a('172.30.0.1'), 'Wi-Fi': a('10.0.0.4'), eth9: a('169.254.3.3') });
   assert.deepEqual(r, { lan: ['172.16.8.20', '192.168.1.5', '10.0.0.4'], tailscale: ['100.121.1.2'] });
-  assert.match(firewallHint(4242, 'linux', (p) => (p === '/etc/ufw/ufw.conf' ? 'ENABLED=yes\n' : '')), /ufw allow 4242\/tcp/);
+  assert.match(firewallHint(4242, 'linux', (p) => (p === '/etc/ufw/ufw.conf' ? 'ENABLED=yes\n' : ''), '192.168.1.0/24'), /ufw allow from 192\.168\.1\.0\/24 to any port 4242 proto tcp/);
+  assert.equal(lanSubnet({ eth0: [{ family: 'IPv4', address: '172.16.8.20', netmask: '255.255.254.0', internal: false }] }), '172.16.8.0/23');
+  assert.equal(lanSubnet({}), null);
+  assert.deepEqual(findAddresses({ wlan0: a('100.70.1.2') }), { lan: ['100.70.1.2'], tailscale: [] }, 'fascia 100.64 su una scheda vera');
 });
 
 test('convalida: nomi, impostazioni, comandi', () => {
@@ -256,4 +261,81 @@ test('stanza piena: oltre dodici si guarda, oltre il limite si resta fuori', asy
   const late = await createTestClient(port, { name: 'Tardi' }).join();
   assert.equal(room.members.size, 24); late.stop();
   for (const c of all) c.stop();
+});
+
+const upgrade = (port, headers) => new Promise((ok, ko) => {
+  const r = http.request({ port, host: '127.0.0.1', path: '/ws', headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': 13, 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', ...headers } }, (res) => { res.resume(); ok(res.statusCode); });
+  r.on('upgrade', (res, sock) => { sock.destroy(); ok(101); }); r.on('error', ko); r.end();
+});
+test('un sito esterno non entra nella stanza, nemmeno facendo puntare il suo dominio a questo computer', async (t) => {
+  for (const h of ['localhost:4242', '127.0.0.1:4242', '192.168.1.7:4242', '[::1]:4242', '10.0.0.3']) assert.equal(trustedHost(h), true, h);
+  for (const h of ['evil.test:4242', 'localhost.evil.test', '192.168.1.7.evil.test', '', undefined]) assert.equal(trustedHost(h), false, String(h));
+  const { port } = await start(t), here = `127.0.0.1:${port}`;
+  assert.equal(await upgrade(port, { host: here, origin: `http://${here}` }), 101);
+  assert.equal(await upgrade(port, { host: 'evil.test', origin: 'http://evil.test' }), 403);
+  assert.equal(await upgrade(port, { host: here, origin: 'http://evil.test' }), 403);
+  assert.equal((await get(port, '/', { host: 'evil.test' })).code, 403);
+});
+
+test('collegamenti: i rifiutati si chiudono davvero e uno solo non può prenderli tutti', async (t) => {
+  const { port, app } = await start(t), count = () => new Promise((ok) => app.server.getConnections((_, n) => ok(n)));
+  const dial = (text) => { const s = net.connect({ port, host: '127.0.0.1', allowHalfOpen: true }); s.on('error', () => {}); if (text) s.write(text); t.after(() => s.destroy()); return s; };
+  for (let i = 0; i < 60; i++) dial('GET /altro HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+  await sleep(500); assert.equal(await count(), 0, 'chi non chiude il suo lato non resta appeso');
+  for (let i = 0; i < 200; i++) dial();
+  await sleep(500); assert.ok(await count() <= 96, `aperti ${await count()}`);
+});
+
+test('una raffica di ping nativi chiude il collegamento come una di messaggi', async (t) => {
+  const { port, app } = await start(t), ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  const gone = new Promise((ok) => ws.on('close', ok)), codes = [];
+  await new Promise((ok) => ws.on('open', ok));
+  const [c] = app.conns, close = c.close.bind(c); c.close = (code) => { codes.push(code); close(code); };
+  for (let i = 0; i < 2000 && ws.readyState === 1; i++) ws.ping();
+  // Il codice arriva al client solo se la raffica gli lascia leggere la risposta: si guarda perché il server ha chiuso.
+  await gone; assert.equal(codes[0], CLOSE.ABUSE);
+});
+
+test('chi gioca da solo può ricaricare la pagina: la gara lo aspetta; se non torna, si chiude', async (t) => {
+  const { port, room } = await start(t, { times: { lonely: 1500 } });
+  const [a] = await join2(port, 'Anna');
+  a.send({ t: 'start' }); await until(() => room.stage === STAGE.RACE, 6000);
+  const id = room.raceId, seat = [...room.members.values()][0].seat;
+  const { token } = a; [...room.members.values()][0].conn.ws.terminate(); await until(() => room.online().length === 0);
+  assert.equal(room.stage, STAGE.RACE, 'la gara continua');
+  await until(() => room.online().length === 1, 6000, 'rientro');
+  assert.equal(room.raceId, id); assert.equal(room.byToken.get(token).seat, seat);
+  a.send = () => {}; const m = room.byToken.get(token), { ws } = m.conn; a.conn.close(1000); ws.terminate();
+  await until(() => room.stage === STAGE.LOBBY, 5000, 'nessuno torna: si chiude');
+});
+
+/** Collegamento finto: basta alla stanza, che non sa di rete. */
+const fake = () => { const c = { out: [], ping: 0, json: (o) => c.out.push(o), send() {}, buffered: () => 0, close(code) { c.code = code; } }; return c; };
+const hello = (name, token) => ({ v: PROTOCOL, name, token });
+test('chi guarda e perde la rete torna a guardare; chi aveva smesso no', async (t) => {
+  const { room } = await start(t), a = fake(), b = fake(), A = room.join(a, hello('Anna')), B = room.join(b, hello('Bea'));
+  room.handle(B, { t: 'spect', v: true }); room.handle(A, { t: 'start' });
+  assert.ok(b.out.some((m) => m.t === 'start'));
+  room.drop(B, b); const b2 = fake(); room.join(b2, hello('Bea', B.token));
+  assert.equal(b2.out.find((m) => m.t === 'start')?.race, room.raceId);
+  room.handle(B, { t: 'loaded', race: room.raceId }); room.handle(B, { t: 'quit', race: room.raceId });
+  room.drop(B, b2); const b3 = fake(); room.join(b3, hello('Bea', B.token));
+  assert.equal(b3.out.some((m) => m.t === 'start'), false);
+});
+test('rientro con i dodici posti presi: si guarda, e nessuno sparisce dalla gara senza saperlo', async (t) => {
+  const { room } = await start(t), all = Array.from({ length: 12 }, (_, i) => { const c = fake(); return { c, m: room.join(c, hello(`P${i}`)) }; });
+  room.drop(all[5].m, all[5].c);
+  const late = room.join(fake(), hello('Nuovo')); assert.equal(late.spect, false);
+  room.join(fake(), hello('P5', all[5].m.token));
+  assert.equal(all[5].m.spect, true); assert.equal(room.players().length, 12);
+  all[5].m.spect = false; room.handle(all[0].m, { t: 'start', force: true }); // tredici piloti, comunque ci si sia arrivati
+  const out = [...room.members.values()].filter((m) => m.seat < 0);
+  assert.equal(out.length, 1); assert.equal(out[0].spect, true); assert.ok(out[0].conn.out.some((m) => m.t === 'notice'));
+});
+test('un lancio arrivato tardi parte nella direzione scelta', () => {
+  const got = [], race = { tick: 10, phase: 'racing', karts: [{ idx: 0, finished: false }], events: [], entities: [], boxes: [], coinsT: [], finishOrder: [], setInput: (_, i) => got.push(i), step() { this.tick++; }, setBot() {} };
+  const m = new Match({ sim: { createRace: () => race }, config: {}, seats: [0] }), no = { steer: 0, accel: true, brake: false, drift: false, item: false, look: false, aim: 0 };
+  m.addInputs(0, { lastTick: 9, inputs: [{ ...no, item: true, aim: -1 }] });
+  assert.deepEqual([m.pickInput(m.seats.get(0), 11)].map((i) => [i.item, i.aim]), [[true, -1]]);
+  assert.equal(m.seats.get(0).late, null, 'una volta sola');
 });

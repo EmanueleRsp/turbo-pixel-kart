@@ -13,7 +13,9 @@ export class Connection {
     this.tokens = LIMITS.burst; this.refill = now(); this.strikes = 0; this.closed = false;
     this.helloTimer = setTimeout(() => { if (!this.member) this.close(CLOSE.ABUSE); }, HELLO_MS);
     ws.on('message', (data, binary) => this.onMessage(data, binary));
-    ws.on('pong', (data) => this.onPong(data));
+    // Anche i battiti nativi contano nella quota: una raffica costa quanto una di messaggi.
+    ws.on('ping', () => { if (!this.closed && !this.allowed()) this.close(CLOSE.ABUSE); });
+    ws.on('pong', (data) => { if (this.closed) return; if (this.allowed()) this.onPong(data); else this.close(CLOSE.ABUSE); });
     ws.on('close', () => this.onClose());
     ws.on('error', () => {}); // seguirà sempre 'close'
   }

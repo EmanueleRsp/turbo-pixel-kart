@@ -19,7 +19,7 @@ export class Match {
     this.events = [];
     this.seats = new Map(seats.map((idx) => [idx, {
       ticks: new Int32Array(RING).fill(-1), inputs: new Array(RING).fill(NO_INPUT),
-      latest: -1, used: -1, silent: 0, lateItem: false, margin: 0, minMargin: Infinity, away: false,
+      latest: -1, used: -1, silent: 0, late: null, margin: 0, minMargin: Infinity, away: false,
     }]));
     this.viewers = new Map(); // conn → {idx, own, key, pending}
     this.bytes = 0;
@@ -34,8 +34,8 @@ export class Match {
       const tick = lastTick - inputs.length + 1 + i, slot = tick & (RING - 1);
       if (tick < 0 || s.ticks[slot] >= tick) continue;
       s.ticks[slot] = tick; s.inputs[slot] = inputs[i];
-      // Arrivato tardi: il suo tick è già passato, ma un lancio dell'oggetto non deve andare perso.
-      if (tick <= now && tick > s.used && inputs[i].item) s.lateItem = true;
+      // Arrivato tardi: il suo tick è già passato, ma un lancio dell'oggetto non deve andare perso, né cambiare direzione.
+      if (tick <= now && tick > s.used && inputs[i].item) s.late = inputs[i];
     }
     if (lastTick > s.latest) { s.latest = lastTick; s.silent = 0; }
     if (s.away) this.setAway(idx, false);
@@ -61,7 +61,7 @@ export class Match {
         if (s.ticks[j] === t) { input = s.inputs[j]; break; }
       }
     }
-    if (s.lateItem) { s.lateItem = false; if (!input.item) input = { ...input, item: true }; }
+    if (s.late) { if (!input.item) input = { ...input, item: true, aim: s.late.aim }; s.late = null; }
     return input;
   }
 
