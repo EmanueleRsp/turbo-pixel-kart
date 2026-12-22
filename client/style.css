@@ -1,0 +1,24 @@
+* { box-sizing: border-box; margin: 0; }
+html, body {
+  height: 100%; overflow: hidden; background: #150f2b; color: #fff1d6;
+  font: 16px/1.4 ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  touch-action: none; overscroll-behavior: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#bande { position: fixed; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+#palco { position: absolute; left: 0; top: 0; background: #150f2b; box-shadow: 0 0 0 4px #150f2b; }
+#gioco { display: block; width: 100%; height: 100%; outline: none; image-rendering: crisp-edges; image-rendering: pixelated; }
+#palco.mano #gioco { cursor: pointer; }
+#palco.nascosto, #palco.nascosto #gioco { cursor: none; }
+/* Le linee seguono i pixel logici: --px è l'altezza di uno di essi. */
+#crt {
+  position: absolute; inset: 0; pointer-events: none; display: none;
+  background:
+    repeating-linear-gradient(to bottom, transparent 0 calc(var(--px) * .62), rgb(8 4 22 / .38) calc(var(--px) * .62) var(--px)),
+    radial-gradient(ellipse at center, transparent 62%, rgb(8 4 22 / .42) 100%);
+}
+#palco.crt #crt { display: block; }
+#gira { display: none; position: fixed; left: 0; right: 0; bottom: 12vh; padding: 0 max(24px, 14vw); text-align: center; color: #ffd23e; }
+@media (orientation: portrait) and (pointer: coarse) { #gira { display: block; } }
+.errore { position: fixed; inset: auto 0 0; padding: 14px 20px; background: #e8354a; color: #fff; text-align: center; user-select: text; -webkit-user-select: text; }
+.errore[hidden] { display: none; }

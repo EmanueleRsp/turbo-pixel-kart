@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="it"><meta charset="utf-8"><link rel="icon" href="data:,"><title>Galleria della grafica</title>
+<style>
+  body { margin: 0; background: #2c3350; color: #fff1d6; font: 13px/1.4 system-ui, sans-serif; }
+  nav { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 8px 12px; background: #150f2b; }
+  nav a { color: #ffd23e; } main { padding: 12px; }
+  canvas { image-rendering: pixelated; vertical-align: bottom; margin: 3px; }
+  figure { display: inline-block; margin: 4px 8px 8px 0; } figcaption { opacity: .75; }
+</style>
+<nav></nav><main></main>
+<script type="module">
+// Tutta la grafica ingrandita, una sezione per volta: galleria.html?s=piloti&z=3
+import { createArt } from '/art/index.js';
+import { CHARACTERS, KARTS, ITEM_IDS, ENTITY_TYPES, THEMES, SURF, CUPS } from '/shared/constants.js';
+import { SCENERY_KINDS } from '/art/scenery.js';
+import { HAZARD_KINDS } from '/art/hazards.js';
+import { FX_NAMES } from '/art/fx.js';
+import { WALL_NAMES } from '/art/ground.js';
+const art = createArt(), q = new URLSearchParams(location.search), Z = +q.get('z') || 3, main = document.querySelector('main');
+const show = (c, label, z = Z) => { const f = document.createElement('figure'), k = document.createElement('canvas'); k.width = c.width; k.height = c.height; k.getContext('2d').drawImage(c, 0, 0); k.style.width = c.width * z + 'px'; f.append(k); if (label) { const t = document.createElement('figcaption'); t.textContent = label; f.append(t); } main.append(f); return k; };
+const sp = (s, label, z) => show(art.toCanvas(s), label, z);
+/** Più fotogrammi in un canvas animato, appoggiati allo stesso punto. */
+const live = (fn, label, w = 100, h = 100, ax = w / 2, ay = h - 14) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const k = show(c, label), g = k.getContext('2d'); const step = (ms) => { const s = fn(ms / 1000); g.clearRect(0, 0, w, h); g.drawImage(art.toCanvas(s), Math.round(ax - s.ax), Math.round(ay - s.ay)); requestAnimationFrame(step); }; step(0); };
+const tile = (px, label) => { const c = document.createElement('canvas'); c.width = c.height = 128; const t = art.toCanvas({ w: 64, h: 64, px }), g = c.getContext('2d'); for (let i = 0; i < 4; i++) g.drawImage(t, (i & 1) * 64, (i >> 1) * 64); show(c, label, Math.min(Z, 2)); };
+const S = {
+  piloti() { for (const c of CHARACTERS) { const k = art.kart(c.id, 'classico'); for (const i of [0, 3, 6, 9, 12, 15]) sp(k.frames[i], i ? '' : c.name); main.append(document.createElement('br')); } },
+  kart() { KARTS.forEach((b, n) => { const k = art.kart(CHARACTERS[n].id, b.id); for (const f of [k.frames[0], k.lean.l[0], k.lean.r[0], k.frames[4], k.frames[10], k.frames[14]]) sp(f, f === k.frames[0] ? b.name : ''); main.append(document.createElement('br')); }); },
+  giro() { for (const c of CHARACTERS) { const k = art.kart(c.id, KARTS[CHARACTERS.indexOf(c) % 6].id); live((t) => k.frames[Math.floor(t * 8) % 24], c.name, 120, 120, 60, 100); } },
+  icone() { for (const id of ITEM_IDS) show(art.icon(id), id, Z + 1); for (const id of ITEM_IDS) show(art.icon(id), '', 1); },
+  oggetti() { for (const e of ['scatola', 'monetapista', ...ENTITY_TYPES, ...['buccia', 'disco', 'cacciatore'].map((i) => 'orbita_' + i)]) live((t) => art.entity(e, e === 'esplosione' ? t % 0.6 : t), e, 110, 110, 55, 80); },
+  scenario() { for (const k of SCENERY_KINDS) sp(art.scenery(k), k); },
+  ostacoli() { for (const k of HAZARD_KINDS) live((t) => art.hazard(k, t), k, 170, 200, 85, 180); for (const k of ['mucca', 'auto', 'granchio']) live((t) => art.hazard(k, t, t), k + ' (gira)', 150, 130, 75, 110); },
+  effetti() { for (const n of FX_NAMES) { art.fx(n).forEach((s, i) => sp(s, i ? '' : n)); main.append(document.createElement('br')); } },
+  extra() { for (const c of CHARACTERS) { sp(art.glider(c.id)[0], c.name); sp(art.glider(c.id)[4]); sp(art.rocket(c.id)[0]); sp(art.rocket(c.id)[14]); sp(art.balloon(c.colors[0])); } },
+  suoli() { for (const t of THEMES) { const g = art.ground(t); for (const [n, s] of Object.entries(SURF)) tile(g.mats[s], `${t} ${n}`); tile(g.matsVoid[0], `${t} animato`); main.append(document.createElement('br')); } for (const w of WALL_NAMES) sp({ ...art.wall(w) }, w); },
+  fondali() { for (const t of THEMES) { const b = art.backdrop(t), c = document.createElement('canvas'); c.width = 1024; c.height = 160; const g = c.getContext('2d'); g.drawImage(art.toCanvas(b.sky), 0, 0); for (const l of b.layers) g.drawImage(art.toCanvas(l), 0, 160 - l.h); show(c, t, Math.min(Z, 2)); } },
+  ui() {
+    show(art.logo(), 'marchio'); for (const c of CUPS) for (const r of [1, 2, 3, 4]) show(art.cup(c.id, r), `${c.name} ${r}`); for (const c of CHARACTERS) show(art.portrait(c.id), c.name); for (const c of CHARACTERS) show(art.portrait(c.id, 16), '');
+    const c = document.createElement('canvas'); c.width = 420; c.height = 170; const g = c.getContext('2d'); g.fillStyle = '#3b5a8f'; g.fillRect(0, 0, 420, 170);
+    ['ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz', '0123456789 .,;:!?\'"()[]<>+-=*/%&#@ ° ′ ″ → ← ↑ ↓ ★ ♥ ©', 'È già finita? Perché no: così è più bello. ÀÈÉÌÒÙ àèéìòù'].forEach((t, i) => { art.text(g, t, 6, 6 + i * 13, { color: '#ffe9a0' }); art.text(g, t.slice(0, 40), 6, 50 + i * 20, { font: 'big' }); });
+    art.text(g, 'Al centro', 210, 116, { align: 'center', font: 'big', color: '#ffd23e', shadow: '#8f1d3f', scale: 2 }); art.text(g, 'a destra', 414, 150, { align: 'right', shadow: null }); show(c, 'caratteri');
+  },
+};
+document.querySelector('nav').innerHTML = Object.keys(S).map((k) => `<a href="?s=${k}">${k}</a>`).join('');
+(S[q.get('s')] || S.piloti)();
+document.title = 'pronta';
+</script>
+</html>

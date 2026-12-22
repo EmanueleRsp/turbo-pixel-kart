@@ -1,0 +1,70 @@
+<!doctype html><meta charset="utf-8"><title>Prova audio</title>
+<script type="module">
+// Rende brani, stacchi, effetti e motori fuori tempo reale e ne misura picco, volume e continuità.
+import { ScorePlayer, createMaster } from '/audio/synth.js';
+import { scoreOf, jingleScore } from '/audio/music.js';
+import { SONGS, JINGLES } from '/audio/songs/index.js';
+import { SFX } from '/audio/sfx-defs.js';
+import { SfxPlayer } from '/audio/sfx.js';
+import { Motors } from '/audio/motors.js';
+
+const SR = 44100;
+function measure(buf, from = 0, to = buf.length) {
+  let peak = 0, sq = 0, jump = 0, dc = 0;
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = from; i < to; i++) {
+      const a = Math.abs(d[i]); if (a > peak) peak = a; sq += d[i] * d[i]; dc += d[i];
+      if (i > from) jump = Math.max(jump, Math.abs(d[i] - d[i - 1]));
+    }
+  }
+  const n = (to - from) * buf.numberOfChannels;
+  return { peak, rms: Math.sqrt(sq / n), jump, dc: dc / n };
+}
+/** Volume percepito: RMS medio delle finestre da 50 ms più forti di -50 dB, pesato togliendo i bassi. */
+function loudness(buf) {
+  let tot = 0, n = 0; const W = SR / 20, d = [buf.getChannelData(0), buf.getChannelData(1)];
+  for (let i = 0; i + W < buf.length; i += W) {
+    let s = 0;
+    for (const c of d) { let lp = 0; for (let j = 0; j < W; j++) { lp += (c[i + j] - lp) * 0.03; const v = c[i + j] - lp; s += v * v; } }
+    const r = Math.sqrt(s / W / 2); if (r > 0.003) { tot += r; n++; }
+  }
+  return n ? tot / n : 0;
+}
+async function song(key, final, bare) {
+  const s = key in JINGLES ? jingleScore(key) : scoreOf(key, final), loop = !(key in JINGLES);
+  const len = loop ? s.dur + 2 : s.dur + 0.6;
+  const ctx = new OfflineAudioContext(2, Math.ceil(len * SR), SR);
+  let out = ctx.destination;
+  if (!bare) { const m = createMaster(ctx); m.music.gain.value = 0.95; out = m.music; }
+  const p = new ScorePlayer(ctx, out, s, { at: 0, loop });
+  p.advance(len);
+  const b = await ctx.startRendering();
+  const seam = Math.floor(s.dur * SR), quiet = [];
+  for (let t = 0; t + SR < seam; t += SR) quiet.push(measure(b, t, t + SR).rms);
+  return { ...measure(b), loud: loudness(b), minSecond: quiet.length ? Math.min(...quiet) : null, seam: loop ? measure(b, seam - 400, seam + 400) : null,
+    afterSeam: loop ? measure(b, seam, seam + SR).rms : null, start: measure(b, 0, SR).rms, dur: s.dur };
+}
+async function effect(name) {
+  const ctx = new OfflineAudioContext(2, SR * 2, SR), m = createMaster(ctx);
+  const p = new SfxPlayer(ctx, m.sfx); p.play(name, { when: 0.3 }); p.destroy();
+  const b = await ctx.startRendering();
+  return { ...measure(b), loud: loudness(b) };
+}
+async function engine(kart, rivals = []) {
+  const ctx = new OfflineAudioContext(2, SR * 1.5, SR), m = createMaster(ctx), mo = new Motors(ctx, m.sfx);
+  mo.update({ karts: [{ idx: 0, x: 0, y: 0, ang: 0, onGround: true, ...kart }, ...rivals], phase: 'racing' }, [0]);
+  const b = await ctx.startRendering();
+  return measure(b, SR / 2);
+}
+/** Tutto insieme: musica al massimo, motori e una raffica di effetti. */
+async function chaos() {
+  const ctx = new OfflineAudioContext(2, SR * 4, SR), m = createMaster(ctx);
+  m.sfx.gain.value = 1.1;
+  new ScorePlayer(ctx, m.music, scoreOf('vulcano', true), { at: 0 }).advance(4);
+  const s = new SfxPlayer(ctx, m.sfx); Object.keys(SFX).slice(15, 45).forEach((n, i) => s.play(n, { when: 0.5 + i * 0.03 })); s.destroy();
+  new Motors(ctx, m.sfx).update({ karts: [{ idx: 0, x: 0, y: 0, ang: 0, speed: 330, drift: 1, driftLv: 3, boostT: 9, onGround: true }], phase: 'racing' }, [0]);
+  return measure(await ctx.startRendering());
+}
+window.T = { song, effect, engine, chaos, songs: Object.keys(SONGS), jingles: Object.keys(JINGLES), sfx: Object.keys(SFX) };
+</script>

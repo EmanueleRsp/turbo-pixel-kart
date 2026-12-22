@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#150f2b">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="description" content="Kart in pixel art: da soli, fino a quattro sullo stesso schermo o in LAN.">
+  <title>Turbo Pixel Kart</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="bande" aria-hidden="true"></canvas>
+  <div id="palco">
+    <canvas id="gioco" width="480" height="270" tabindex="0" role="application" aria-label="Turbo Pixel Kart"></canvas>
+    <div id="crt" aria-hidden="true"></div>
+  </div>
+  <p id="gira">Gira il telefono in orizzontale per giocare meglio</p>
+  <noscript><p class="errore">Per giocare serve JavaScript attivo nel browser.</p></noscript>
+  <p id="errore" class="errore" role="alert" hidden></p>
+  <script>
+    // Se un modulo non arriva (rete caduta a metà) main.js non parte affatto: senza questo resterebbe uno schermo vuoto.
+    addEventListener('load', () => setTimeout(() => {
+      const p = document.getElementById('errore');
+      if (!globalThis.tpk && p.hidden) { p.hidden = false; p.textContent = 'Il gioco non si è caricato del tutto: ricarica la pagina.'; }
+    }, 1500));
+  </script>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

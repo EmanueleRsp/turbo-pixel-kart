@@ -1,0 +1,78 @@
+// Disegna dall'alto ogni pista in un PNG, per controllarla a occhio.
+// uso: node tools/render-tracks.mjs [id ...] [--out=cartella] [--mirror] [--crop=x,y,lato] [--clean] [--u]
+// --crop ingrandisce un riquadro del mondo; --clean toglie traiettoria e segni; --u numera i punti di controllo.
+import { deflateSync } from 'node:zlib';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { ARENAS, CELL, GRID, SURF, TRACKS, WORLD } from '../shared/constants.js';
+import { getTrack, hazardState } from '../shared/track/index.js';
+import { TRACK_DEFS } from '../shared/track/defs/index.js';
+
+const args = process.argv.slice(2), opt = Object.fromEntries(args.filter((a) => a.startsWith('--')).map((a) => { const [k, v] = a.slice(2).split('='); return [k, v ?? true]; }));
+const ids = args.filter((a) => !a.startsWith('--')), outDir = opt.out || new URL('../.shots/track/', import.meta.url).pathname;
+const OUT = 1024;
+
+const CRC = Int32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
+const crc = (b) => { let c = -1; for (const v of b) c = CRC[(c ^ v) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
+function chunk(type, data) {
+  const b = Buffer.alloc(12 + data.length);
+  b.writeUInt32BE(data.length, 0); b.write(type, 4, 'ascii'); data.copy(b, 8); b.writeUInt32BE(crc(b.subarray(4, 8 + data.length)), 8 + data.length);
+  return b;
+}
+export function encodePng(w, h, rgb) {
+  const head = Buffer.alloc(13), raw = Buffer.alloc((w * 3 + 1) * h);
+  head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+  for (let y = 0; y < h; y++) Buffer.from(rgb.buffer, y * w * 3, w * 3).copy(raw, y * (w * 3 + 1) + 1);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const THEME = {
+  prato: { off: '#5fae3f', road: '#a89878', water: '#3f86d8', wall: '#f2f2f2' }, spiaggia: { off: '#ecd59a', road: '#c79a62', water: '#1f6fc4', wall: '#8a5a34' },
+  fabbrica: { off: '#5a5550', road: '#8b8f96', water: '#3c3', wall: '#e0b030' }, bosco: { off: '#33472f', road: '#7d6242', water: '#254a66', wall: '#1c140e' },
+  ghiaccio: { off: '#dfeaf4', road: '#a9b9cb', water: '#2f7fb8', wall: '#6fb4e8' }, vulcano: { off: '#4d3a36', road: '#8a7268', water: '#ff6a1a', wall: '#20140f' },
+  neon: { off: '#2c2f4a', road: '#565b7a', water: '#0af', wall: '#ff3fb4' }, stelle: { off: '#3b2f6b', road: '#7f6fd8', water: '#0af', wall: '#4df0ff' },
+};
+const FIX = { [SURF.VOID]: '#0a0a12', [SURF.BOOST]: '#ff9d00', [SURF.RAMP]: '#ff4fd8', [SURF.GLIDE]: '#30e8ff', [SURF.ICE]: '#a4e4ff', [SURF.ANTIGRAV]: '#7a4dff', [SURF.MUD]: '#8c6a4a', [SURF.SHALLOW]: '#66c6d8' };
+
+function render(id) {
+  const t = getTrack(id, { mirror: !!opt.mirror }), pal = THEME[t.theme], rgb = new Uint8Array(OUT * OUT * 3);
+  const [cx, cy, side] = opt.crop ? opt.crop.split(',').map(Number) : [0, 0, WORLD], k = OUT / side;
+  const col = {};
+  for (const [s, c] of Object.entries({ ...FIX, [SURF.OFFROAD]: pal.off, [SURF.ROAD]: pal.road, [SURF.WATER]: pal.water, [SURF.WALL]: pal.wall })) col[s] = hex(c);
+  if (t.theme === 'ghiaccio') col[SURF.MUD] = hex('#ffffff');
+  const px = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x >= 0 && y >= 0 && x < OUT && y < OUT) { const i = (y * OUT + x) * 3; rgb[i] = c[0]; rgb[i + 1] = c[1]; rgb[i + 2] = c[2]; } };
+  for (let y = 0; y < OUT; y++) for (let x = 0; x < OUT; x++) {
+    const gx = Math.floor((cx + (x + 0.5) / k) / CELL), gy = Math.floor((cy + (y + 0.5) / k) / CELL), g = gy * GRID + gx;
+    if (gx < 0 || gy < 0 || gx >= GRID || gy >= GRID) continue;
+    let c = col[t.surf[g]];
+    if (!t.arena && t.edge[g] && t.edge[g] < 8 && t.surf[g] !== SURF.WALL) c = c.map((v) => Math.min(255, v + 46));
+    px(x, y, c);
+  }
+  const S = (x, y) => [(x - cx) * k, (y - cy) * k];
+  const disc = (x, y, r, c, ring) => { const [a, b] = S(x, y), R = Math.max(1.5, r * k); for (let j = -Math.ceil(R); j <= R; j++) for (let i = -Math.ceil(R); i <= R; i++) { const d = Math.hypot(i, j); if (d <= R && (!ring || d > R - 1.4)) px(a + i, b + j, c); } };
+  const seg = (a, b, c) => { const [x0, y0] = S(...a), [x1, y1] = S(...b), n = Math.ceil(Math.hypot(x1 - x0, y1 - y0)) || 1; for (let i = 0; i <= n; i++) px(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n, c); };
+  for (const o of t.scenery) disc(o.x, o.y, o.solid ? o.r : 9 * o.scale, o.kind === 'gomme' ? [30, 30, 30] : o.kind === 'freccia' ? [255, 240, 60] : o.solid ? hex('#1f5e2a') : hex('#86c07a'), !o.solid);
+  if (!opt.clean) {
+    t.line.forEach((p, i) => { const q = t.line[(i + 1) % t.line.length], s = (p.speed - 0.5) * 2; seg([p.x, p.y], [q.x, q.y], t.arena ? [70, 70, 90] : [Math.round(255 * (1 - s)), Math.round(255 * s), 40]); });
+    for (const c of t.shortcuts) c.pts.forEach((p, i) => i && seg(c.pts[i - 1], p, [255, 0, 255]));
+    t.nodes.forEach((n) => n.links.forEach((l) => seg([n.x, n.y], [t.nodes[l].x, t.nodes[l].y], [90, 160, 90])));
+  }
+  for (const b of t.boxes) disc(b.x, b.y, 14, [80, 220, 255]);
+  for (const c of t.coins) disc(c.x, c.y, 8, [255, 220, 0]);
+  for (const p of [...t.pads, ...t.ramps]) seg([p.x - Math.cos(p.ang) * p.l / 2, p.y - Math.sin(p.ang) * p.l / 2], [p.x + Math.cos(p.ang) * p.l, p.y + Math.sin(p.ang) * p.l], [255, 255, 255]);
+  for (const s of t.starts) { disc(s.x, s.y, 14, [255, 255, 255], true); seg([s.x, s.y], [s.x + Math.cos(s.ang) * 24, s.y + Math.sin(s.ang) * 24], [255, 255, 255]); }
+  for (const h of t.hazards) for (let i = 0; i < 24; i++) { const st = hazardState(h, (h.period * i) / 24); if (st.active) disc(st.x, st.y, i ? 4 : h.r, [255, 40, 40], !i); }
+  if (!t.arena) { const f = t.finish; seg([f.x - Math.sin(f.ang) * f.hw, f.y + Math.cos(f.ang) * f.hw], [f.x + Math.sin(f.ang) * f.hw, f.y - Math.cos(f.ang) * f.hw], [255, 255, 255]); }
+  if (opt.u && TRACK_DEFS[id]) TRACK_DEFS[id].points.forEach(([x, y], i) => { disc(x, y, 10, [255, 255, 255]); digits(i, ...S(x + 16, y - 10), px); });
+  mkdirSync(outDir, { recursive: true });
+  const file = `${outDir}/${id}${opt.mirror ? '-specchio' : ''}${opt.crop ? '-zoom' : ''}.png`;
+  writeFileSync(file, encodePng(OUT, OUT, rgb));
+  console.log(`${file}  lunghezza ${Math.round(t.length)}  scatole ${t.boxes.length}  monete ${t.coins.length}  pareti ${t.walls.length}  scenario ${t.scenery.length}  ostacoli ${t.hazards.length}  nodi ${t.nodes.length}`);
+}
+
+const GLYPH = { 0: [7, 5, 5, 5, 7], 1: [2, 6, 2, 2, 7], 2: [7, 1, 7, 4, 7], 3: [7, 1, 7, 1, 7], 4: [5, 5, 7, 1, 1], 5: [7, 4, 7, 1, 7], 6: [7, 4, 7, 5, 7], 7: [7, 1, 1, 1, 1], 8: [7, 5, 7, 5, 7], 9: [7, 5, 7, 1, 7] };
+function digits(n, x, y, px) {
+  [...String(n)].forEach((ch, i) => GLYPH[ch].forEach((row, r) => { for (let b = 0; b < 3; b++) if (row & (4 >> b)) for (let a = 0; a < 4; a++) px(x + i * 8 + b * 2 + (a & 1), y + r * 2 + (a >> 1), [255, 255, 255]); }));
+}
+
+if (process.argv[1]?.endsWith("render-tracks.mjs")) for (const id of ids.length ? ids : [...TRACKS, ...ARENAS].map((t) => t.id)) render(id);

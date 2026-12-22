@@ -1,0 +1,52 @@
+<!doctype html><meta charset="utf-8"><title>Prova audio dal vivo</title>
+<script type="module">
+// L'audio vero, in tempo reale: ne ascolta l'uscita con un analizzatore.
+import { createAudio } from '/audio/index.js';
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let ctx, an;
+const audio = createAudio({ makeContext: () => {
+  ctx = new AudioContext();
+  an = ctx.createAnalyser(); an.fftSize = 2048;
+  const dest = ctx.destination;
+  Object.defineProperty(ctx, 'destination', { value: an }); an.connect(dest);
+  return ctx;
+} });
+async function level(ms) {
+  const d = new Float32Array(an.fftSize); let max = 0;
+  for (const t0 = performance.now(); performance.now() - t0 < ms;) { an.getFloatTimeDomainData(d); for (const v of d) max = Math.max(max, Math.abs(v)); await wait(20); }
+  return max;
+}
+window.run = async () => {
+  const out = {}, kart = (idx, x) => ({ idx, x, y: 0, ang: 0, speed: 250, onGround: true, surf: 1, roulette: [idx ? 0 : 50, 0] });
+  const karts = [0, 1, 2, 3, 4, 5].map((i) => kart(i, i * 90));
+  const session = { localIdxs: [0], track: { theme: 'prato' }, race: { config: { mode: 'race' }, karts } };
+  audio.music('prato');
+  audio.unlock();
+  await wait(150);
+  out.ready = audio.ready;
+  out.musicLevel = await level(500);
+  audio.handleEvents([{ type: 'starStart', k: 0 }], session, { karts });
+  out.star = await level(300);
+  audio.handleEvents([{ type: 'starEnd', k: 0 }, { type: 'finalLap', k: 0 }], session, { karts });
+  out.finalLap = await level(400);
+  audio.music('prato', { final: true });
+  for (let i = 0; i < 30; i++) {
+    audio.updateEngines({ karts, phase: 'racing' }, [0]);
+    audio.handleEvents(Array.from({ length: 12 }, (_, j) => ({ type: ['bump', 'coin', 'explosion', 'itemHit', 'boxHit', 'miniTurbo'][j % 6], k: j % 6, lv: 3, pow: 1, kind: 'spin' })), session, { karts });
+    await wait(16);
+  }
+  out.burst = await level(200);
+  audio.handleEvents([{ type: 'finish', k: 0, rank: 1 }], session, { karts });
+  await wait(300);
+  audio.music(null); audio.stopEngines();
+  await wait(1700);
+  out.silence = await level(200);
+  audio.suspend(); await wait(100); out.suspended = ctx.state;
+  audio.resume(); await wait(100); out.resumed = ctx.state;
+  audio.music('menu'); audio.setVolumes({ music: 0, sfx: 0 }); await wait(500);
+  out.muted = await level(200);
+  audio.destroy();
+  return out;
+};
+window.ok = true;
+</script>

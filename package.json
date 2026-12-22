@@ -1,0 +1,21 @@
+{
+  "name": "turbo-pixel-kart",
+  "version": "1.0.0",
+  "description": "Gioco di kart in pixel art, giocabile da soli, fino a quattro sullo stesso schermo e in LAN",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "dependencies": {
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

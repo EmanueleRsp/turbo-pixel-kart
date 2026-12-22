@@ -1,0 +1,244 @@
+// La gara: conto alla rovescia, ordine del passo, giri, classifica, fine. Deterministica: stesso seme e stessi comandi, stesso stato.
+import { CC, COUNTDOWN_TICKS, KART_R, MAX_COINS, MAX_KARTS, MODE, NO_INPUT, PHASE, TICK, TRACKS } from '../constants.js';
+import { Rng, clamp } from '../math.js';
+import { getTrack } from '../track/index.js';
+import { applyBoost, createKart, dropRespawn, stepKart } from './kart.js';
+import { collideHazards, collideKarts, stepSlipstream } from './collisions.js';
+import { locate, rankKarts, updateLap, updateWrongWay } from './progress.js';
+import { initBattle, stepBattle } from './battle.js';
+import { giveRandomItem, initItems, stepItems } from './items.js';
+import { initBot, thinkBot } from './ai.js';
+
+const BOX_TICKS = 2.5 * TICK, COIN_TICKS = 12 * TICK;
+const HIDDEN = -1;                                   // scatola che in questa gara non esiste (oggetti disattivati)
+const START_EARLY = 122, START_BEST = 92, START_LATE = 58; // conto alla rovescia residuo al momento in cui si preme l'acceleratore
+const STALL_TICKS = 75;
+const LAST_CALL = 45 * TICK;                         // attesa degli altri dopo il primo arrivo
+const WAIT = Object.freeze({ ...NO_INPUT, brake: true });
+
+/** `track` si può passare già pronta (prove su piste sintetiche); di norma arriva da getTrack. */
+export function createRace(config, { track } = {}) { return new Race(config, track); }
+
+function normalize(c) {
+  const meta = TRACKS.find((t) => t.id === c.trackId);
+  return {
+    ...c, mode: c.mode ?? MODE.RACE, cc: CC[c.cc] ? Number(c.cc) : 100, mirror: !!c.mirror, items: c.items !== false, waitAll: !!c.waitAll,
+    laps: c.laps > 0 ? Math.floor(c.laps) : meta?.laps ?? 3, seed: (c.seed ?? 1) >>> 0, players: c.players.slice(0, MAX_KARTS),
+  };
+}
+
+function cleanInput(i) {
+  const steer = Number(i?.steer);
+  return {
+    steer: Number.isFinite(steer) ? clamp(steer, -1, 1) + 0 : 0, accel: !!i?.accel, brake: !!i?.brake, drift: !!i?.drift,
+    item: !!i?.item, look: !!i?.look, aim: i?.aim > 0 ? 1 : i?.aim < 0 ? -1 : 0,
+  };
+}
+
+/** Copia profonda di dati semplici, già nella forma che JSON restituirebbe (−0 → 0, array tipati → array). */
+function plain(v) {
+  if (typeof v === 'number') return v + 0;
+  if (v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v) || ArrayBuffer.isView(v)) { const a = new Array(v.length); for (let i = 0; i < v.length; i++) a[i] = plain(v[i]) ?? null; return a; }
+  const o = {};
+  for (const key in v) { const x = v[key]; if (x !== undefined && typeof x !== 'function') o[key] = plain(x); }
+  return o;
+}
+// Tutto ciò che sta sulla gara è stato mutabile, tranne questi: così anche lo stato privato degli oggetti finisce nelle istantanee.
+const NOT_STATE = new Set(['config', 'track', 'rng', 'events']);
+
+class Race {
+  constructor(config, track) {
+    this.config = normalize(config);
+    this.track = track ?? getTrack(this.config.trackId, { mirror: this.config.mirror });
+    this.rng = new Rng(this.config.seed);
+    this.tick = 0;
+    this.hazardTick = 0;
+    this.phase = PHASE.COUNTDOWN;
+    this.countdown = COUNTDOWN_TICKS;
+    this.goTick = COUNTDOWN_TICKS;
+    this.timeLeft = 0;
+    this.entities = [];
+    this.nextEid = 1;
+    this.events = [];
+    this.finishOrder = [];
+    this.inputs = this.config.players.map(() => ({ ...NO_INPUT }));
+    const boxesOn = this.config.items && this.config.mode !== MODE.TRIAL;
+    this.boxes = this.track.boxes.map(() => (boxesOn ? 0 : HIDDEN));
+    this.coinsT = this.track.coins.map(() => 0);
+    this.karts = [];
+    this.config.players.forEach((p, i) => this.karts.push(createKart(p, i, this)));
+    initBattle(this);
+    initItems(this); // nella prova a tempo assegna anche i tre peperoncini
+    for (const k of this.karts) if (k.bot) initBot(this, k);
+  }
+
+  emit(type, data = {}) {
+    const k = data.k ?? -1, kart = this.karts[k];
+    this.events.push({ type, k, x: kart ? kart.x : 0, y: kart ? kart.y : 0, ...data });
+  }
+
+  setInput(idx, input) {
+    const k = this.karts[idx];
+    if (k && !k.bot && !k.finished) this.inputs[idx] = cleanInput(input);
+  }
+
+  /** Passa un kart al computer o lo restituisce al giocatore (disconnessioni e rientri in LAN). */
+  setBot(idx, on) {
+    const k = this.karts[idx];
+    if (!k || k.bot === !!on) return;
+    k.bot = !!on;
+    this.inputs[idx] = { ...NO_INPUT };
+    if (on) initBot(this, k); else k.ai = {};
+  }
+
+  step() {
+    this.events = [];
+    this.tick++;
+    this.hazardTick++;
+    if (this.phase === PHASE.COUNTDOWN) { this.#stepCountdown(); return; }
+    this.#drivers();
+    for (const k of this.karts) stepKart(this, k, this.inputs[k.idx]);
+    stepSlipstream(this);
+    collideKarts(this);
+    collideHazards(this);
+    this.#pickups();
+    stepItems(this);
+    this.#progress();
+    if (this.phase === PHASE.RACING && this.#shouldEnd()) this.#end();
+  }
+
+  #drivers() {
+    const parked = this.phase === PHASE.FINISHED && this.config.mode === MODE.BATTLE;
+    for (const k of this.karts) {
+      if (k.out || parked) this.inputs[k.idx] = WAIT;
+      else if (k.bot || k.finished) this.inputs[k.idx] = cleanInput(thinkBot(this, k));
+    }
+  }
+
+  #stepCountdown() {
+    this.countdown--;
+    for (const k of this.karts) {
+      if (k.bot) this.inputs[k.idx] = cleanInput(thinkBot(this, k));
+      const i = this.inputs[k.idx];
+      k.prevDrift = i.drift;
+      if (!i.accel) k.startCharge = 0;
+      else if (k.startCharge === 0) k.startCharge = this.countdown + 1; // +1: resta > 0 anche premendo sull'ultimo tick
+    }
+    if (this.countdown > 0) {
+      if (this.countdown % TICK === 0) this.emit('countdown', { n: this.countdown / TICK });
+      return;
+    }
+    this.phase = PHASE.RACING;
+    this.goTick = this.tick;
+    this.emit('go');
+    for (const k of this.karts) {
+      const at = k.startCharge - 1;
+      k.startCharge = 0;
+      k.lapStart = this.tick;
+      if (at > START_EARLY) { k.stallT = STALL_TICKS; this.emit('stall', { k: k.idx }); }
+      else if (at >= START_LATE) {
+        this.emit('rocketStart', { k: k.idx });
+        applyBoost(this, k, 'start', at >= START_BEST ? undefined : 50); // prima si preme (nella finestra), più dura
+      }
+    }
+  }
+
+  #pickups() {
+    const { track, boxes, coinsT, tick } = this, boxR = (KART_R + 15) ** 2, coinR = (KART_R + 11) ** 2;
+    for (let i = 0; i < boxes.length; i++) if (boxes[i] > 0 && boxes[i] <= tick) boxes[i] = 0;
+    for (let i = 0; i < coinsT.length; i++) if (coinsT[i] > 0 && coinsT[i] <= tick) coinsT[i] = 0;
+    for (const k of this.karts) {
+      if (k.out || k.respawnT > 0 || k.z > 30) continue;
+      for (let i = 0; i < boxes.length; i++) {
+        if (boxes[i] !== 0) continue;
+        const b = track.boxes[i], dx = b.x - k.x, dy = b.y - k.y;
+        if (dx * dx + dy * dy > boxR) continue;
+        boxes[i] = tick + BOX_TICKS;
+        this.emit('boxHit', { k: k.idx, box: i });
+        if (!k.finished) giveRandomItem(this, k);
+      }
+      for (let i = 0; i < coinsT.length; i++) {
+        if (coinsT[i] !== 0) continue;
+        const c = track.coins[i], dx = c.x - k.x, dy = c.y - k.y;
+        if (dx * dx + dy * dy > coinR) continue;
+        coinsT[i] = tick + COIN_TICKS;
+        k.coins = Math.min(MAX_COINS, k.coins + 1);
+        this.emit('coin', { k: k.idx, coin: i });
+      }
+    }
+  }
+
+  #progress() {
+    const done = [];
+    for (const k of this.karts) {
+      if (k.out) continue;
+      if (k.respawnT === 0) locate(this.track, k); // urti e oggetti l'hanno spostato dopo stepKart
+      if (k.finished) continue;
+      const what = updateLap(this, k);
+      if (what === 'cut') dropRespawn(this, k, { lift: true });
+      else if (what === 'lap') this.#lapDone(k, done);
+      updateWrongWay(this, k);
+    }
+    // Più arrivi nello stesso tick: passa prima chi ha superato il traguardo di più.
+    done.sort((a, b) => b.s - a.s || a.idx - b.idx).forEach((k) => this.#finish(k));
+    rankKarts(this).forEach((idx, i) => { this.karts[idx].rank = i + 1; });
+  }
+
+  #lapDone(k, done) {
+    if (this.config.mode === MODE.BATTLE) return;
+    // A gara chiusa si gira ancora, ma la classifica è quella della bandiera: vale per i punti, uguale su ogni computer.
+    if (this.phase === PHASE.FINISHED) { k.lap = Math.min(k.lap, this.config.laps); return; }
+    const time = this.tick - k.lapStart;
+    k.lapTimes.push(time);
+    k.lapStart = this.tick;
+    this.emit('lap', { k: k.idx, lap: k.lap - 1, time });
+    if (k.lap > this.config.laps) { k.lap = this.config.laps; done.push(k); }
+    else if (k.lap === this.config.laps) this.emit('finalLap', { k: k.idx });
+  }
+
+  #finish(k) {
+    k.finished = true;
+    k.finishTick = this.tick;
+    k.wrongWay = false;
+    k.items = [null, null]; k.roulette = [0, 0]; k.held = null; k.orbit = null;
+    this.finishOrder.push(k.idx);
+    k.rank = this.finishOrder.length;
+    this.emit('finish', { k: k.idx, rank: k.rank, time: this.tick - this.goTick });
+    if (!k.bot) initBot(this, k); // da qui guida il computer
+  }
+
+  #shouldEnd() {
+    if (this.config.mode === MODE.BATTLE) return stepBattle(this);
+    const humans = this.karts.filter((k) => !k.bot), awaited = humans.length ? humans : this.karts;
+    const first = awaited.reduce((t, k) => (k.finished ? Math.min(t, k.finishTick) : t), Infinity);
+    return awaited.every((k) => k.finished) || (!this.config.waitAll && this.tick - first >= LAST_CALL);
+  }
+
+  #end() {
+    const order = rankKarts(this);
+    this.finishOrder = order;
+    order.forEach((idx, i) => { this.karts[idx].rank = i + 1; });
+    this.phase = PHASE.FINISHED;
+    this.emit('raceOver');
+  }
+
+  standings() { return rankKarts(this); }
+  isOver() { return this.phase === PHASE.FINISHED; }
+
+  snapshot() {
+    const snap = { rng: this.rng.s };
+    for (const key of Object.keys(this)) if (!NOT_STATE.has(key)) snap[key] = plain(this[key]);
+    return snap;
+  }
+
+  /** Ripristina un'istantanea. I kart restano gli stessi oggetti: chi ne tiene un riferimento vede lo stato nuovo. */
+  applySnapshot(snap) {
+    for (const key of Object.keys(snap)) {
+      if (key === 'rng') this.rng.s = snap.rng;
+      else if (key === 'karts') snap.karts.forEach((s, i) => { Object.assign(this.karts[i], plain(s)); });
+      else if (!NOT_STATE.has(key)) this[key] = plain(snap[key]);
+    }
+    this.events = [];
+  }
+}

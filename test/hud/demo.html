@@ -1,0 +1,64 @@
+<!doctype html><meta charset="utf-8"><title>Prova HUD</title>
+<style>body{margin:0;background:#111;overflow:hidden}canvas{display:block;width:960px;height:540px;image-rendering:pixelated}</style>
+<canvas width="480" height="270"></canvas>
+<script type="module">
+// ?s=stato&t=secondi di animazione&p=pista&r=1 (renderer vero). La gara è quella vera, fatta correre dai bot e poi ritoccata.
+import { createHud } from '/ui/hud.js';
+import { createLocalSession } from '/game/local-session.js';
+import { CHARACTERS, KARTS } from '/shared/constants.js';
+const q = new URLSearchParams(location.search), s = q.get('s') || 'gara', wait = +(q.get('t') || 0.5), battle = s.startsWith('batt'), trial = s === 'prova';
+const art = await (q.get('finta') ? Promise.reject(new Error('chiesta')) : import('/art/index.js')).then((m) => m.createArt(), async (e) => { console.log('grafica finta:', e.message); return (await import('./fake-art.js')).createFakeArt(); });
+const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d');
+const two = s.startsWith('due') || s === 'quarti', locals = two ? [3, 6] : [4], n = trial ? 1 : battle ? 8 : 12;
+const me = trial ? [0] : locals;
+const session = createLocalSession({ trackId: q.get('p') || (battle ? 'cortile' : 'prato'), mode: battle ? 'battle' : trial ? 'trial' : 'race', cc: 150, seed: 5, items: true,
+  players: Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'P' + i, char: CHARACTERS[i % 8].id, body: KARTS[i % 6].id, bot: true, skill: 0.4 + (i * 0.37) % 0.6 })) }, me);
+const race = session.race, hud = createHud(art);
+hud.reset(session.track, session);
+if (q.get('touch')) hud.setTouch(true);
+let renderer = null;
+if (q.get('r')) { const { createRenderer } = await import('/render/renderer.js'); renderer = createRenderer(ctx); await renderer.loadTrack(session.track, art); }
+const run = (ticks) => { for (let i = 0; i < ticks; i++) { race.step(); hud.handleEvents(race.events, session); draw(1 / 60, false); } };
+const fire = (...ev) => hud.handleEvents(ev, session);
+const W = 480, H = 270;
+const views = s === 'quarti' ? [0, 1, 2, 3].map((i) => ({ kartIdx: [3, 6, 1, 2][i], x: (i % 2) * 240, y: (i >> 1) * 135, w: 240, h: 135 }))
+  : two ? me.map((k, i) => ({ kartIdx: k, x: 0, y: i * 135, w: W, h: 135 })) : [{ kartIdx: me[0], x: 0, y: 0, w: W, h: H }];
+let tweak = () => {};
+function draw(dt, show = true) {
+  const frame = session.frame();
+  if (show) {
+    if (renderer) renderer.render(frame, views, dt);
+    else for (const v of views) { ctx.fillStyle = '#6db8ee'; ctx.fillRect(v.x, v.y, v.w, v.h * 0.36); ctx.fillStyle = '#58ad4a'; ctx.fillRect(v.x, v.y + v.h * 0.36, v.w, v.h); ctx.fillStyle = '#7d7f8c'; ctx.beginPath(); ctx.moveTo(v.x + v.w / 2 - 12, v.y + v.h * 0.36); ctx.lineTo(v.x + v.w / 2 + 12, v.y + v.h * 0.36); ctx.lineTo(v.x + v.w * 0.95, v.y + v.h); ctx.lineTo(v.x + v.w * 0.05, v.y + v.h); ctx.fill(); }
+  }
+  hud.draw(ctx, frame, session, views, dt);
+}
+const k = race.karts[me[0]], k2 = race.karts[me[1] ?? 0];
+if (s === 'conto') { run(+(q.get('tick') || 65)); }
+else if (s === 'via') run(240 + Math.round(wait * 60));
+else {
+  run(+(q.get('tick') || 1300));
+  k.finished ||= false;
+  if (s === 'gara' || two) { k.items = [{ id: 'cacciatore3', charges: 3 }, { id: 'stella', charges: 1 }]; k.roulette = [0, 0]; k.coins = 7;
+    fire({ type: 'itemHit', k: 2, by: me[0], item: 'disco', kind: 'spin' }, { type: 'itemHit', k: me[0], by: 7, item: 'bomba', kind: 'tumble' }, { type: 'itemHit', k: 1, by: 9, item: 'corona', kind: 'tumble' }); }
+  if (s === 'roulette') { k.items = [{ id: 'fulmine', charges: 1 }, { id: 'buccia', charges: 1 }]; k.roulette = [90, 70]; tweak = () => { k.roulette = k.roulette.map((v) => Math.max(0, v - 1)); }; }
+  if (s === 'ultimo') { k.lapTimes = [1900, 1840]; k.lap = 3; fire({ type: 'lap', k: k.idx, lap: 1, time: 1900 }, { type: 'lap', k: k.idx, lap: 2, time: 1840 }, { type: 'finalLap', k: k.idx }); k.boostT = 60; tweak = () => { k.boostT = 60; }; }
+  if (s === 'giro') { k.lapTimes = [1900, 1940]; k.lap = 3; fire({ type: 'lap', k: k.idx, lap: 1, time: 1900 }, { type: 'lap', k: k.idx, lap: 2, time: 1940 }); }
+  if (s === 'contro') tweak = () => { k.wrongWay = true; };
+  if (s === 'inchiostro') { let v = +(q.get('ink') || 300); tweak = () => { k.inkT = --v; }; fire({ type: 'ink', k: k.idx, by: 2 }); }
+  if (s === 'dischi') { const r = [-Math.sin(k.ang), Math.cos(k.ang)], f = [Math.cos(k.ang), Math.sin(k.ang)], b = q.get('b');
+    race.entities.push({ eid: 9001, type: b ? 'corona' : 'cacciatore', x: k.x - f[0] * 150 + r[0] * 150, y: k.y - f[1] * 150 + r[1] * 150, z: 0, target: k.idx, owner: 3, t: 0 }); tweak = () => fire({ type: b ? 'blueWarning' : 'redWarning', k: k.idx, dist: 210 }); }
+  if (s === 'arrivo' || s === 'prova') { const r = +(q.get('rank') || 1); k.finished = true; k.lapTimes = [1900, 1840, 1822]; k.finishTick = race.goTick + 5562; k.lap = 3; k.rank = r; if (trial) session.ghost = { total: 5600 }; fire({ type: 'finish', k: k.idx, rank: r }); views[0].mode = 'orbit'; }
+  if (s === 'prova' && q.get('via')) { k.finished = false; views[0].mode = 'chase'; hud.reset(session.track, session); session.ghostDelta = -0.42; }
+  if (s === 'duearrivo') { k.finished = true; k.lapTimes = [1900, 1840, 1822]; k.finishTick = race.goTick + 5562; k.rank = 1; fire({ type: 'finish', k: k.idx, rank: 1 }); k2.inkT = 200; }
+  if (s === 'duerosso') { fire({ type: 'finalLap', k: k.idx }); tweak = () => { k2.wrongWay = true; k.boostT = 9; }; }
+  if (s === 'battfuori') { k.balloons = 0; k.out = true; fire({ type: 'eliminated', k: k.idx }); }
+  if (s === 'battaglia') { k.balloons = 4; k.score = 3; fire({ type: 'balloonLost', k: k.idx }); }
+  if (s === 'quarti') { k.inkT = 200; fire({ type: 'finalLap', k: k2.idx }); }
+  if (q.get('rk')) { const old = tweak; tweak = () => { old(); k.rank = +q.get('rk'); if (k2 !== k) k2.rank = 10; }; }
+  for (let i = 0; i < wait * 60; i++) { tweak(); draw(1 / 60, false); }
+}
+ctx.clearRect(0, 0, W, H);
+draw(0);
+if (q.get('cost')) { const t0 = performance.now(); for (let i = 0; i < 300; i++) { tweak(); ctx.clearRect(0, 0, W, H); hud.draw(ctx, session.frame(), session, views, 1 / 60); } ctx.getImageData(0, 0, 1, 1); window.costo = (performance.now() - t0) / 300; console.log('costo HUD ms', window.costo.toFixed(2)); }
+window.sessione = session; window.hud = hud; window.pronto = true;
+</script>
