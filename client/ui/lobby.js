@@ -121,7 +121,7 @@ export function createLobbyScreen({ art, audio, input, save, startNetRace, exit,
     get room() { return room; },
 
     enter() {
-      shown = true; t = 0; view = 'room';
+      shown = true; t = 0; sendAt = 0; view = 'room';
       // Tornati dalla gara: la sessione si chiude, il collegamento no. Ma se intanto è partita la gara dopo e il cambio di
       // schermata l'ha scavalcata, è quella da mostrare.
       if (session && !session.begun && !session.over) { startNetRace(session); return; }
