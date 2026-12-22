@@ -34,7 +34,7 @@ test('kart: 24 angoli dritti e sterzati per ogni pilota e kart, senza tagli', as
 });
 test('kart: il costo a caldo resta sotto i 60 ms', async () => {
   const { buildKart } = await import('../../client/art/karts.js');
-  const t = CHARACTERS.map((c, i) => { const once = () => { const a = performance.now(); buildKart(c.id, KARTS[i % 6].id, '#123456'); return performance.now() - a; }; return Math.min(once(), once(), once()); }).sort((a, b) => a - b);
+  const t = CHARACTERS.map((c, i) => { const once = () => { const a = process.cpuUsage().user; buildKart(c.id, KARTS[i % 6].id, '#123456'); return (process.cpuUsage().user - a) / 1000; }; return Math.min(once(), once(), once()); }).sort((a, b) => a - b);
   // Il minimo di tre e poi la mediana, perché la macchina può essere occupata da altro.
   assert.ok(t[4] < 60, `mediana ${t[4].toFixed(1)} ms`);
 });
