@@ -99,7 +99,7 @@ export const CUPS = Object.freeze([
 ]);
 export const THEMES = Object.freeze(['prato', 'spiaggia', 'fabbrica', 'bosco', 'ghiaccio', 'vulcano', 'neon', 'stelle']);
 
-/** Punti per posizione, come in MK8 (12 posti). */
+/** Punti per posizione, dal primo al dodicesimo. */
 export const POINTS = Object.freeze([15, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
 
 /** Soglie di carica della derapata in tick, livelli 1/2/3, e durata del mini-turbo. */
