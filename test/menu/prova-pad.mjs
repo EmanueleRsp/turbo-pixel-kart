@@ -52,8 +52,10 @@ await run(`Solo gamepad, disposizione ${kind}`, { port: kind === 'grezza' ? 4322
   await g.pad(1, 'RIGHT', 'RIGHT', 'A'); await g.until('main');
 
   // Prova a tempo e battaglia fino in fondo
+  // Da qui la pagina risulta mai cliccata, come per chi usa solo il gamepad: la gara deve partire lo stesso.
+  await page.evaluate(() => { document.hasFocus = () => false; });
   await g.pad(1, 'A'); await g.wait(400); await g.pad(1, 'DOWN', 'DOWN', 'A'); await g.until('class'); await g.pad(1, 'A'); await g.until('driver'); await g.pad(1, 'A', 'A', 'A'); await g.until('track'); await g.pad(1, 'A');
-  await g.until('race:intro'); await g.pad(1, 'A'); await g.until('race:run'); assert.equal(await g.fast(), 'finished'); await g.until('race:results'); await g.wait(600); await g.shot('14-prova'); await g.pad(1, 'RIGHT', 'RIGHT', 'A'); await g.until('main');
+  await g.until('race:intro'); await g.pad(1, 'A'); await g.until('race:run'); assert.equal(await page.evaluate(() => tpk.current.session.paused), false, 'niente pausa alla partenza'); assert.equal(await g.fast(), 'finished'); await g.until('race:results'); await g.wait(600); await g.shot('14-prova'); await g.pad(1, 'RIGHT', 'RIGHT', 'A'); await g.until('main');
   await g.pad(1, 'A'); await g.wait(400); await g.pad(1, 'DOWN', 'DOWN', 'DOWN', 'A'); await g.until('class'); await g.pad(1, 'A'); await g.until('driver'); await g.pad(1, 'A', 'A', 'A'); await g.until('track'); await g.pad(1, 'A'); await g.until('rules'); await g.pad(1, 'A');
   await g.until('race:run'); assert.equal(await g.fast(), 'finished'); await g.until('race:results'); await g.wait(600); await g.shot('15-battaglia');
 });

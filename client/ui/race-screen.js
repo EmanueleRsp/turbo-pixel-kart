@@ -26,7 +26,7 @@ const TIPS = [
 export function createRaceScreen(app) {
   const { art, input, audio, renderer, hud, chrome } = app;
   const pause = createPauseMenu(app), results = createResults(app);
-  let job = null, session = null, state = 'load', t = 0, token = 0, finishT = 0, tip = '', watch = null, musicOn = false, outcome = null;
+  let job = null, session = null, state = 'load', t = 0, token = 0, finishT = 0, tip = '', watch = null, musicOn = false, outcome = null, focused = false;
 
   const split = () => session.localIdxs.length > 1;
   let gone = [];             // giocatori già segnalati senza gamepad
@@ -92,7 +92,8 @@ export function createRaceScreen(app) {
     input.flush();
     input.setTouchGame(true);
     session.update(performance.now());
-    if (session.kind === 'local' && !document.hasFocus()) openPause();
+    // Solo se la pagina ha perso il fuoco durante il caricamento: col gamepad si gioca anche senza averla mai cliccata.
+    if (session.kind === 'local' && (document.hidden || (focused && !document.hasFocus()))) openPause();
   }
 
   function raceMusic(events) {
@@ -154,7 +155,9 @@ export function createRaceScreen(app) {
     get state() { return state; },
     enter(params) {
       job = params; session = null; state = 'load'; t = 0; watch = null; musicOn = false; outcome = null;
-      looks.length = 0; gone = [];
+      looks.length = 0; focused = document.hasFocus();
+      // Un gamepad già spento nei menu non è una novità: chi è arrivato fin qui sta usando altro.
+      gone = input.seated ? [] : input.missing;
       pause.hide(); results.hide();
       tip = TIPS[Math.floor(Math.random() * TIPS.length)];
       audio.music(null);
