@@ -189,6 +189,11 @@ export function buildKart(char, body, color) {
   const all = cropAll([...set(0), ...set(-1), ...set(1)]), n = KART_ANGLES;
   return { angles: n, frames: all.slice(0, n), lean: { l: all.slice(n, 2 * n), r: all.slice(2 * n) } };
 }
+/** Una posa per volta, dritta e coi colori del pilota: per le caselle dei menu, dove il kart intero costerebbe troppo. */
+export function kartTurn(char, body) {
+  const { m, id, seat } = kartModel(char, body), prims = bake(m, kartPoses(id, seat, 0));
+  return (i) => cropAll([render(prims, { ...KART_FRAME, yaw: i * 360 / KART_ANGLES })])[0];
+}
 /** Stesso ritaglio per tutti i fotogrammi, così l'animazione non balla e si disegnano meno pixel vuoti. */
 export function cropAll(list) {
   const { w, h } = list[0];

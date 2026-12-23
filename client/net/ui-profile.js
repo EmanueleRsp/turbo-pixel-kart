@@ -13,7 +13,7 @@ const FIELD = { x: 12, y: 38, w: 206, h: 25 };
 /** `me`: {name, char, body}, modificato sul posto; `changed()` a ogni modifica. */
 export function createProfileView({ art, input, audio, chrome, me, changed, done }) {
   const nav = createFocus({ input, audio });
-  const shown = {}, icons = new Map();
+  const shown = {};
   let t = 0, focusSoon = false, spin = 0, set = null, setKey = '', since = 0, nick = Math.floor(performance.now()) % NICKS.length;
   const field = createNameField({
     onChange: (v) => { me.name = cleanName(v); changed(); },
@@ -38,7 +38,7 @@ export function createProfileView({ art, input, audio, chrome, me, changed, done
   }
 
   return {
-    enter() { t = 0; field.value = me.name; nav.sel = me.name ? 'go' : 'name'; icons.clear(); focusSoon = !me.name && (input.device === 'keyboard' || input.device === 'mouse'); },
+    enter() { t = 0; field.value = me.name; nav.sel = me.name ? 'go' : 'name'; focusSoon = !me.name && (input.device === 'keyboard' || input.device === 'mouse'); },
     leave() { field.hide(); },
     update(dt) {
       t += dt; spin = (spin + dt * 7) % 24;
@@ -73,9 +73,8 @@ export function createProfileView({ art, input, audio, chrome, me, changed, done
         const x = 12 + (i % 3) * 69, y = 155 + Math.floor(i / 3) * 49, on = me.body === k.id, foc = nav.zone(`k:${k.id}`, x, y, 66, 46), up = foc ? 1 : 0;
         plate(ctx, x, y - up, 66, 45, { sel: foc, screws: false, ...(on && !foc ? { fill: C.pink, light: C.cream, shade: C.wine } : {}) });
         chip(ctx, x + 4, y + 3 - up, 58, 28, on || foc ? C.night : C.ink, 2);
-        if (!icons.has(k.id)) icons.set(k.id, art.kart(me.char, k.id));
         ctx.save(); ctx.beginPath(); ctx.rect(x + 4, y + 3 - up, 58, 28); ctx.clip();
-        drawKart(ctx, art, icons.get(k.id), foc ? spin : 14, x + 33, y + 27 - up, 1);
+        drawKart(ctx, art, { frames: [art.kartAt(me.char, k.id, foc ? spin : 14)] }, 0, x + 33, y + 27 - up, 1);
         ctx.restore();
         art.text(ctx, k.name, x + 33, y + 33 - up, { color: on || foc ? C.ink : C.cream, shadow: null, align: 'center', font: 'small' });
       });

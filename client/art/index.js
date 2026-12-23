@@ -1,7 +1,7 @@
 // Facciata della grafica (contratto, sezione 5): tutto pigro e in cache, niente file esterni.
 // Le bitmap nascono da funzioni pure; il canvas compare solo in toCanvas, text, icon, portrait, logo e cup.
-import { ITEM_IDS } from '/shared/constants.js';
-import { buildKart } from './karts.js';
+import { ITEM_IDS, KART_ANGLES } from '/shared/constants.js';
+import { buildKart, kartTurn } from './karts.js';
 import { OBJ, entityFrames, boxFrames, iconBmp } from './objects.js';
 import { buildScenery } from './scenery.js';
 import { hazardFrame } from './hazards.js';
@@ -36,6 +36,11 @@ export function createArt() {
 
   return {
     kart: (char, body, color) => memo(`k|${char}|${body}|${color || ''}`, () => buildKart(char, body, color)),
+    /** Solo l'angolo `i` del kart, pronto subito: le caselle dei menu seguono il pilota senza preparare tutte le pose. */
+    kartAt(char, body, i) {
+      const a = ((Math.round(i) % KART_ANGLES) + KART_ANGLES) % KART_ANGLES;
+      return memo(`k1|${char}|${body}|${a}`, () => memo(`kt|${char}|${body}`, () => kartTurn(char, body))(a));
+    },
     /** t in secondi; per 'esplosione' è il tempo dalla nascita e l'ultimo fotogramma resta fermo. */
     entity(type, t = 0) {
       if (type === 'esplosione') { const l = fxFrames('esplosione'); return l[Math.max(0, Math.min(l.length - 1, Math.floor(t * FPS.esplosione)))]; }

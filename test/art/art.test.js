@@ -32,6 +32,13 @@ test('kart: 24 angoli dritti e sterzati per ogni pilota e kart, senza tagli', as
   assert.equal(art.kart('gatto', 'moto'), art.kart('gatto', 'moto'), 'in cache');
   assert.notDeepEqual(art.kart('gatto', 'moto', '#00ff00').frames[0].px, art.kart('gatto', 'moto').frames[0].px, 'colore a scelta');
 });
+test('kart: la posa singola dei menu è quella del kart intero e segue pilota e kart', () => {
+  // Il ritaglio cambia, il disegno no: si confrontano i pixel rispetto al punto d'appoggio.
+  const dots = (s) => { const l = []; s.px.forEach((v, o) => { if (v) l.push(`${(o % s.w) - s.ax},${Math.floor(o / s.w) - s.ay},${v}`); }); return l.join(' '); };
+  for (const k of KARTS) for (const i of [0, 14]) assert.equal(dots(art.kartAt('gatto', k.id, i)), dots(art.kart('gatto', k.id).frames[i]), `${k.id}/${i}`);
+  assert.equal(art.kartAt('gatto', 'moto', 23.6), art.kartAt('gatto', 'moto', 0), 'giro chiuso, in cache');
+  assert.equal(new Set(CHARACTERS.map((c) => dots(art.kartAt(c.id, 'classico', 14)))).size, CHARACTERS.length, 'un aspetto per pilota');
+});
 test('kart: il costo a caldo resta sotto i 120 ms di processore', async () => {
   const { buildKart } = await import('../../client/art/karts.js');
   const t = CHARACTERS.map((c, i) => { const once = () => { const a = process.cpuUsage().user; buildKart(c.id, KARTS[i % 6].id, '#123456'); return (process.cpuUsage().user - a) / 1000; }; return Math.min(once(), once(), once()); }).sort((a, b) => a - b);

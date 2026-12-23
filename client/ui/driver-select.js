@@ -18,7 +18,6 @@ export function createDriverSelect(app) {
   const nav = createFocus({ input, audio });
   const team = ROOM.map(() => ({ row: 0, ready: false }));
   const shown = ROOM.map(() => ({}));                 // valori animati delle barre
-  const icons = new Map();
   let t = 0, spin = 0, picks = [], locked = null;
 
   const statsOf = (p) => {
@@ -33,10 +32,6 @@ export function createDriverSelect(app) {
     if (ready[i].key !== key && (t - since[i] > 0.09 || !ready[i].set)) Object.assign(ready[i], { key, set: art.kart(p.char, p.body, color) });
     return ready[i].set;
   }
-  const bodyIcon = (body) => {
-    if (!icons.has(body)) icons.set(body, art.kart(picks[0].char, body));
-    return icons.get(body);
-  };
 
   function confirm() { save.persist(); flow.afterDrivers(); }
 
@@ -175,7 +170,7 @@ export function createDriverSelect(app) {
       plate(ctx, x, y - up, 65, 50, { sel: foc, screws: false, ...(on && !foc ? { fill: PLAYER[0], light: C.cream, shade: C.wine } : {}) });
       chip(ctx, x + 4, y + 3 - up, 57, 32, on || foc ? C.night : C.ink, 2);
       ctx.save(); ctx.beginPath(); ctx.rect(x + 4, y + 3 - up, 57, 32); ctx.clip();
-      drawKart(ctx, art, bodyIcon(k.id), foc ? spin : 14, x + 32, y + 28 - up, 1);
+      drawKart(ctx, art, { frames: [art.kartAt(picks[0].char, k.id, foc ? spin : 14)] }, 0, x + 32, y + 28 - up, 1);
       ctx.restore();
       art.text(ctx, k.name, x + 33, y + 38 - up, { color: on || foc ? C.ink : C.cream, shadow: null, align: 'center', font: 'small' });
     });
@@ -197,7 +192,6 @@ export function createDriverSelect(app) {
       picks = save.profile.picks;
       team.forEach((d) => { d.row = 0; d.ready = false; });
       nav.sel = `c:${picks[0].char}`;
-      icons.clear();
     },
     update(dt) {
       t += dt; spin = (spin + dt * 7) % 24;

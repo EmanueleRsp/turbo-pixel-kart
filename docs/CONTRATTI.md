@@ -147,6 +147,7 @@ Per i suoni e il HUD ci pensano altri. Il renderer finisce con putImageData sull
 `index.js` → `createArt() → Art` (sincrona e leggera; il pesante è pigro e in cache). Sprite = `{w,h,px:Uint32Array (ABGR little-endian, alfa 0 o 255), ax, ay (punto d'appoggio), ppu (pixel per unità di mondo)}`
 ```
 art.kart(char, body, color?) → {angles: KART_ANGLES, frames: Sprite[24], lean: {l: Sprite[24], r: Sprite[24]}}  // frame 0 = visto da dietro; i = giro orario di i*15° del kart rispetto alla telecamera
+art.kartAt(char, body, i) → Sprite  // solo l'angolo i, senza preparare gli altri: per le caselle dei menu
 art.entity(type, t) → Sprite        // ENTITY_TYPES + 'scatola' (scatola oggetti), 'monetapista', 'orbita_<item>'
 art.scenery(kind) → Sprite          art.hazard(kind, t) → Sprite
 art.fx(name) → Sprite[]             // scintilla1..3, polvere, fumo, fiamma, stella, schizzo, esplosione, fulmine, vento, nota, inchiostro
