@@ -146,7 +146,7 @@ export function prepareRamps(track) {
     for (let y = 0; y < l; y++) {
       for (let x = 0; x < w; x++) {
         const a = Math.abs(x + 0.5 - w / 2) * 2, f = (l - y) * 2, rim = Math.min(x, w - 1 - x, y, l - 1 - y);
-        idx[y * w + x] = rim < 1 ? 0 : base + (((Math.floor((f - (a % 40)) / 5) % 8) + 8) % 8);
+        idx[y * w + x] = rim < 1 ? 0 : base + (((Math.floor((f + (a % 40)) / 5) % 8) + 8) % 8);
       }
     }
     return { r, h: rampHeight(r), idx, tex: { w, h: l, px: new Uint32Array(w * l) }, c: Math.cos(r.ang), s: Math.sin(r.ang) };

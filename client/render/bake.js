@@ -345,7 +345,7 @@ function paintMarkings(track, L0, { line, white, black, dark, pal, geom }) {
     } else if (d.kind === 'conveyor') {
       paintRect(L0, d, (f, v) => {
         if (Math.abs(v) > hw - 3) return ((f / 6) | 0) & 1 ? black : dark[line];
-        return CYCLE.conveyor + ((Math.floor((f - Math.abs(v) * 0.5) / 4) % 8) + 8) % 8;
+        return CYCLE.conveyor + ((Math.floor((f + Math.abs(v) * 0.5) / 4) % 8) + 8) % 8;
       });
     } else if (d.kind === 'crack') {
       const bend = (f) => Math.sin(f * 0.21 + d.x) * hw * 0.35 + Math.sin(f * 0.53 + d.y) * hw * 0.2;
@@ -371,13 +371,14 @@ function paintMarkings(track, L0, { line, white, black, dark, pal, geom }) {
       return (Math.floor(f / q) + Math.floor(v / q)) & 1 ? white : black;
     });
   }
+  // Galloni con la punta verso il senso di marcia: ai lati la stessa fascia sta più indietro che al centro.
   const chevron = (list, base, size) => {
     for (const r of list) {
       paintRect(L0, r, (f, v) => {
         const a = Math.abs(v), rim = Math.min(r.w / 2 - a, r.l / 2 - Math.abs(f));
         if (rim < 2) return black;
         if (rim < 4) return white;
-        return base + ((Math.floor((f - a * 0.8) / size) % 8) + 8) % 8;
+        return base + ((Math.floor((f + a * 0.8) / size) % 8) + 8) % 8;
       });
     }
   };

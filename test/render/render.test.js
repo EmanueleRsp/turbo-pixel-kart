@@ -206,3 +206,14 @@ test('telecamera: decollo e atterraggio con l\'aliante non spostano di scatto l\
   }
   assert.ok(step < 3, `salto di ${step.toFixed(1)} px`);
 });
+
+test('turbo, rampe e nastri: la punta dei galloni guarda nel senso di marcia', async () => {
+  const { prepareRamps } = await import('../../client/render/walls.js'), { CYCLE } = await import('../../client/render/palette.js');
+  // La fascia del centro, seguita di lato, deve trovarsi più indietro: con `at(avanti, lato)` lo stesso colore a (0, 0) e a (−passo, lato).
+  const same = (at, base, slope, name) => { for (const v of [10, 20]) { const i = at(0, 0.5), j = at(-v * slope, v); assert.ok(i >= base && i < base + 8 && j >= base, name); const d = (j - i + 8) % 8; assert.ok(d <= 1 || d === 7, `${name}: ${i} al centro, ${j} di lato`); } };
+  const track = getTrack('fabbrica'), g = bakeGround(track, art.ground(track.theme)), L0 = g.levels[0].data;
+  const read = (r) => (f, v) => L0[Math.floor(r.y + Math.sin(r.ang) * f + Math.cos(r.ang) * v) * WORLD + Math.floor(r.x + Math.cos(r.ang) * f - Math.sin(r.ang) * v)];
+  for (const r of track.pads) same(read(r), CYCLE.boost, 0.8, 'turbo');
+  const [ramp] = prepareRamps({ ramps: [{ x: 0, y: 0, ang: 0, w: 120, l: 60, kind: 'ramp' }] }), { w, h } = ramp.tex;
+  same((f, v) => ramp.idx[Math.floor(h / 2 - f / 2) * w + Math.floor(w / 2 + v / 2)], CYCLE.ramp, 1, 'rampa');
+});
