@@ -6,9 +6,10 @@ import {
 import { angleDiff, approach, clamp, sign, wrapAngle } from '../math.js';
 import { initProgress, locate, relocate } from './progress.js';
 import { battleHit } from './battle.js';
+import { PACE } from '../constants.js'; // quanto si va più svelti della taratura delle piste
 
 // --- Taratura della guida -------------------------------------------------------------------------------------------
-const HOP_V = 82, HOP_TICKS = 20;
+const HOP_V = 60, HOP_TICKS = 20;        // saltello breve (0,23 s): a 200cc la derapata deve cominciare prima della curva, non dentro
 const DRIFT_STEER = 0.3;                 // sterzo minimo per impostare la derapata
 const TRICK_WINDOW = 36;                 // tick dopo il salto in cui il tasto fa l'acrobazia
 const FALL_TICKS = 90, CARRY_TICKS = 58; // caduta (1,5 s in tutto), di cui trasporto e discesa sul punto sicuro
@@ -16,9 +17,13 @@ const CARRY_Z = 76;
 const MAX_STEP = 6;                      // unità per sottopasso: meno del raggio, così nessun muro si salta
 const PLAY = 2;                          // gioco ammesso nel contatto coi muri
 const MAX_GLIDE_ASSIST = 420;
+const GLIDE_SINK = 44 * PACE;            // chi va più svelto scende più in fretta: la planata atterra dove la pista la aspetta
+// Imbardata in derapata = base + span · sterzo (rad/s a prontezza 1): stretta 2, neutra 1,15, larga 0,3.
+// La neutra segue una curva tipica delle piste, la larga i curvoni: test/sim/guida.test.js lo controlla sulle piste vere.
+export const DRIFT_YAW = Object.freeze({ base: 1.15, span: 0.65 });
 
 const GRIP = { [SURF.ICE]: 2.7, [SURF.MUD]: 6, [SURF.OFFROAD]: 6.5, [SURF.SHALLOW]: 8 };
-const ROAD_GRIP = 10, DRIFT_GRIP = 4.6, AIR_GRIP = 1.6;
+const ROAD_GRIP = 10, DRIFT_GRIP = 5.5, AIR_GRIP = 1.6;
 
 // --- Statistiche ----------------------------------------------------------------------------------------------------
 const byId = (list, id) => list.find((e) => e.id === id) || list[0];
@@ -51,7 +56,7 @@ export function cruiseSpeed(race, k) {
 }
 
 /** Prontezza di sterzo. Alle cilindrate alte si sterza un po' di più, ma non in proporzione: a 200cc bisogna frenare o derapare. */
-export const handlingOf = (race, k) => (1 + 0.13 * statsOf(k).handling) * ccSpeed(race) ** 0.55;
+export const handlingOf = (race, k) => (1 + 0.13 * statsOf(k).handling) * ccSpeed(race) ** 0.45 * PACE ** 0.8;
 
 /** Tenuta laterale a terra (quanto in fretta la velocità segue il muso, 1/s). */
 export function groundGrip(k, drifting) {
@@ -371,7 +376,7 @@ function stepDrift(race, k, input, want, pressed) {
   if (!k.onGround) return;
   const into = k.steer * k.drift; // 1 = stringe, −1 = allarga
   // In proporzione a quanto si gira: una curva da 50 gradi dà il primo livello, un tornante il terzo.
-  let rate = 1.2 + 0.5 * into;
+  let rate = (1.1 + 0.7 * into) * PACE; // quasi dritti si carica poco: serpeggiare sui rettilinei non deve convenire
   if ((k.surf === SURF.OFFROAD || k.surf === SURF.MUD) && k.boostT === 0) rate *= 0.5;
   k.charge = Math.min(DRIFT_LEVELS[2].charge, k.charge + rate);
   if (k.driftLv < 3 && k.charge >= DRIFT_LEVELS[k.driftLv].charge) {
@@ -392,7 +397,7 @@ function steerKart(race, k, input) {
   if (input.accel && input.brake && v < 45 && k.onGround) w = k.steer * 3.1; // accel + freno da fermo: giravolta sul posto
   else if (k.gliding) w = k.steer * 0.95 * hand;
   else if (k.drift !== 0) {
-    w = (1.42 * k.drift + 0.84 * k.steer) * hand * Math.min(1, v / (cruise * 0.45));
+    w = (DRIFT_YAW.base * k.drift + DRIFT_YAW.span * k.steer) * hand * Math.min(1, v / (cruise * 0.45));
     if (!k.onGround && k.hopT === 0) w *= 0.4;
   } else {
     w = k.steer * hand * (2.35 - 0.8 * Math.min(1, v / cruise)) * Math.min(1, v / 70) * (k.speed < -1 ? -1 : 1);
@@ -415,7 +420,7 @@ function drive(race, k, input, stunned) {
   else if (!rolling && !k.gliding) { if (total > max) slow((total - max) * 0.3); }
   else if (input.brake && !k.gliding && !(k.boostT > 0 && input.accel)) {
     if (input.accel && (total < 45 || vf <= 4)) slow(420); // giravolta sul posto
-    else if (vf > 4) vf = Math.max(0, vf - (k.drift ? 330 : 640) * DT);
+    else if (vf > 4) vf = Math.max(0, vf - (k.drift ? 330 : 640) * PACE * DT);
     else if (vf > -cruise * 0.32) vf = Math.max(vf - 280 * DT, -cruise * 0.32); // da fermo: retromarcia
   } else {
     // Sterzando senza derapare si perde qualcosa: è il motivo per cui sui curvoni conviene derapare.
@@ -423,7 +428,7 @@ function drive(race, k, input, stunned) {
     const push = (input.accel || k.boostT > 0 || k.gliding) && k.stallT === 0;
     if (total > target && vf > 0) slow((total - target) * (soft ? 3.6 : 1.3) + (soft ? 80 : 16));
     else if (push) {
-      const a = k.boostT > 0 ? 1200 : Math.min(235 * ccSpeed(race) * (1 + 0.32 * accel), 1.15 * (1 + 0.3 * accel) * (1.05 * target - total));
+      const a = k.boostT > 0 ? 1200 : Math.min(235 * PACE * ccSpeed(race) * (1 + 0.32 * accel), 1.15 * (1 + 0.3 * accel) * (1.05 * target - total));
       vf += Math.min(a * DT, vf < 0 ? Infinity : Math.max(0, target - total));
     } else slow(0.5 * total + 48);
   }
@@ -455,7 +460,7 @@ function launch(race, k) {
   // Spinta minima: il salto deve portare di là anche chi arriva piano, per esempio dopo una ricomparsa.
   const glide = r.kind === 'glide', least = cruiseSpeed(race, k) * (glide ? 1 : 0.92);
   if (v < least) { k.vx *= least / v; k.vy *= least / v; }
-  k.vz = r.power || (glide ? 300 : 190);
+  k.vz = glide ? r.power || 300 : (r.power || 190) / PACE; // più svelti ma più bassi: il salto resta lungo come la pista lo prevede
   k.onGround = false;
   k.trickOk = TRICK_WINDOW; k.tricked = false;
   if (glide) { k.gliding = true; k.glideT = 0; stopDrift(k); race.emit('glideStart', { k: k.idx }); }
@@ -486,7 +491,7 @@ function glide(k, input) {
   // Avanti = giù in picchiata; indietro o freno = muso in su.
   const want = input.aim ? -input.aim : input.brake ? 1 : 0;
   k.pitch = approach(k.pitch, want, 3 * DT);
-  let sink = k.pitch >= 0 ? 44 - 20 * k.pitch : 44 - 110 * k.pitch;
+  let sink = GLIDE_SINK - (k.pitch >= 0 ? 20 : 110) * k.pitch;
   // Sul vuoto l'aria sostiene chi non è in picchiata: una planata sulla traiettoria arriva sempre dall'altra parte.
   if (deadly(k.surf) && k.pitch > -0.3 && k.glideT < MAX_GLIDE_ASSIST) sink *= clamp((k.z - 8) / 50, 0, 1);
   k.vz = approach(k.vz, -sink, 420 * DT);

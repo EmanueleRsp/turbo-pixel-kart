@@ -324,6 +324,12 @@ function paintRect(L0, r, fn) {
 function paintMarkings(track, L0, { line, white, black, dark, pal, geom }) {
   const p = track.path || [];
   if (geom) {
+    // Tacche scure vicino ai bordi dell'asfalto ogni 48 unità: scorrono accanto al kart e fanno sentire la velocità.
+    for (let i = 0; i < p.length; i += 3) {
+      const a = p[i], nx = -Math.sin(a.ang), ny = Math.cos(a.ang);
+      if (track.surf[((a.y / CELL) | 0) * GRID + ((a.x / CELL) | 0)] !== SURF.ROAD) continue;
+      for (const side of [-1, 1]) paintRect(L0, { x: a.x + nx * side * (a.hw - 24), y: a.y + ny * side * (a.hw - 24), ang: a.ang, w: 5, l: 18 }, (f, v, o) => (o >= CYCLE_BASE || o === IDX_VOID ? -1 : dark[o]));
+    }
     // Tratteggio centrale, non sulle superfici speciali.
     for (let i = 0; i < p.length; i++) {
       if (i % 5 > 1) continue;

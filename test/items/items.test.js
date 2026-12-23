@@ -321,6 +321,7 @@ test('razzo: vicino al vertice dura meno', () => {
 test('calamaio: macchia chi è davanti, un turbo lo ripulisce prima', () => {
   const r = makeRace(); far(r);
   r.karts[0].starT = 100;
+  place(r, 0, r.karts[0].s, { off: 60 }); // fuori corsia: col turbo e senza sterzo il kart 1 lo tamponerebbe
   give(r, 2, 'inchiostro'); tap(r, 2);
   assert.equal(r.karts[0].inkT, 0);
   assert.ok(r.karts[1].inkT > 350);

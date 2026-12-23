@@ -113,7 +113,9 @@ export function createRenderer(ctx) {
     const mode = view.mode || 'chase', podium = mode === 'podium';
     const cast = podium ? podiumCast(frame.karts, time) : frame.karts;
     const own = frame.karts[view.kartIdx] || null;
-    const camera = (cameras[n] ||= createCamera()), cam = camera.update(view, own, track, spot, dt), pal = baked.pal;
+    const camera = (cameras[n] ||= createCamera());
+    camera.setCalm(calm);
+    const cam = camera.update(view, own, track, spot, dt), pal = baked.pal;
     seen[n] = { view, cam };
 
     drawBackdrop(tgt, view, cam, bd, time);

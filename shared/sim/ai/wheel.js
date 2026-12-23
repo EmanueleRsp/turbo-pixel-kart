@@ -1,9 +1,11 @@
 // Dal punto da raggiungere ai comandi: sterzo calcolato sul modello di kart.js, con o senza derapata.
 import { angleDiff, clamp } from '../../math.js';
-import { cruiseSpeed, groundGrip, handlingOf } from '../kart.js';
+import { DRIFT_YAW, cruiseSpeed, groundGrip, handlingOf } from '../kart.js';
 
 const YAW_GAIN = 6.5;                       // prontezza nel portare il muso dove serve
-const DRIFT_BASE = 1.42, DRIFT_SPAN = 0.84; // come in steerKart: imbardata in derapata = base + span · sterzo
+const { base: DRIFT_BASE, span: DRIFT_SPAN } = DRIFT_YAW;
+// Curvatura che il bot conta di chiudere derapando: poco meno della derapata stretta.
+const DRIFT_CORNER = 0.93 * (DRIFT_BASE + DRIFT_SPAN);
 
 /**
  * Sterzo per portare la *velocità* (non il muso) verso (x,y). La velocità segue il muso in ritardo secondo la tenuta:
@@ -40,7 +42,7 @@ function yawRate(race, k, v, hand, cruise) {
 /** Velocità a cui si chiude una curva di curvatura `c`, sterzando e basta oppure derapando. */
 export function cornerSpeed(race, k, c, drifting) {
   const hand = handlingOf(race, k), cruise = cruiseSpeed(race, k), curve = Math.max(1e-4, Math.abs(c));
-  const byYaw = drifting ? (2.1 * hand) / curve : (2.3 * hand) / (curve + (0.8 * hand) / cruise);
+  const byYaw = drifting ? (DRIFT_CORNER * hand) / curve : (2.3 * hand) / (curve + (0.8 * hand) / cruise);
   const slide = 0.62 * groundGrip(k, drifting); // la tenuta limita quanto in fretta può girare la velocità
   return Math.min(drifting ? byYaw : Math.max(byYaw, 0), slide / curve);
 }

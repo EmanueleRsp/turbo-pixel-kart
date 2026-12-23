@@ -1,5 +1,6 @@
 // HUD di gara sul canvas 480×270, disegnato dopo il renderer. Contratto: docs/CONTRATTI.md, sezione 6.
-import { ITEMS, MODE, PHASE } from '/shared/constants.js';
+import { ITEMS, MODE, PHASE, RUSH } from '/shared/constants.js';
+import { clamp } from '/shared/math.js';
 import { layoutFor } from './hud/layout.js';
 import { createInk } from './hud/ink.js';
 import { buildMinimap, drawMinimap } from './hud/minimap.js';
@@ -15,7 +16,7 @@ const FAMOUS = ['corona', 'fulmine'];      // colpi che si raccontano anche quan
 
 const newView = () => ({
   rank: 0, rankFx: { t: 9, dir: 0 }, coins: 0, coinFx: 0, slotPop: [0, 0], balloonPop: 0, lap: null, warn: null,
-  out: null, card: null, boost: 0, wrongT: 0, rows: {}, laps: [], feed: [], lapsBottom: 0, ink: createInk(),
+  out: null, card: null, boost: 0, rush: 0, wrongT: 0, rows: {}, laps: [], feed: [], lapsBottom: 0, ink: createInk(),
 });
 
 export function createHud(art) {
@@ -80,6 +81,8 @@ export function createHud(art) {
     st.wrongT = kart.wrongWay && !kart.finished ? st.wrongT + dt : 0;
     const target = kart.boostT > 0 || kart.bulletT > 0 ? 1 : 0;
     st.boost += (target - st.boost) * (1 - Math.exp(-dt * (target ? 18 : 7)));
+    const rush = clamp((Math.abs(kart.speed || 0) - RUSH.from) / (RUSH.full - RUSH.from), 0, 1);
+    st.rush += (rush - st.rush) * (1 - Math.exp(-dt * 4));
   }
 
   function drawView(ctx, frame, session, view, dt) {
@@ -95,7 +98,7 @@ export function createHud(art) {
     ctx.translate(view.x, view.y);
     ctx.imageSmoothingEnabled = false;
 
-    if (!calm && driving) drawSpeedLines(ctx, L.w, L.h, st.boost, time);
+    if (!calm && driving) drawSpeedLines(ctx, L.w, L.h, Math.max(st.boost, st.rush * RUSH.lines), time);
     if (driving) st.ink.draw(ctx, L.w, L.h, kart.inkT || 0, dt, frame.tick + kart.idx * 131); else st.ink.clear();
 
     if (track) drawMinimap(ctx, art, mapOf(L.map.size), L, frame, order, locals, kart.idx, time, PLAYER_COLORS);

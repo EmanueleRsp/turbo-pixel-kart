@@ -2,7 +2,7 @@
 // a ogni cilindrata e col kart più lento e più veloce, senza cadere né restare bloccato.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TRACKS } from '../../shared/constants.js';
+import { BASE_SPEED, CC, TRACKS } from '../../shared/constants.js';
 import { angleDiff, clamp } from '../../shared/math.js';
 import { getTrack, surfAt } from '../../shared/track/index.js';
 import { createKart, dropRespawn, kartMaxSpeed, stepKart } from '../../shared/sim/kart.js';
@@ -22,7 +22,7 @@ export function drive(id, cc, who, { mirror = false, laps = 2, from = null } = {
     const v = Math.max(120, k.speed), look = track.line[(k.seg + Math.round(v * 0.3 / 16) + 1) % n];
     let vMax = 1;
     for (let j = 1; j < 14; j++) vMax = Math.min(vMax, track.line[(k.seg + j) % n].speed + j * 0.012);
-    const err = angleDiff(Math.atan2(look.y - k.y, look.x - k.x), k.ang), cruise = 300 * (cc === 50 ? 0.82 : cc === 200 ? 1.45 : cc === 150 ? 1.18 : 1);
+    const err = angleDiff(Math.atan2(look.y - k.y, look.x - k.x), k.ang), cruise = BASE_SPEED * CC[cc].speed;
     const over = k.speed > cruise * vMax * (cc === 200 ? 0.86 : 1.08);
     stepKart(race, k, { steer: clamp(err * 3.2, -1, 1), accel: !over, brake: over && k.speed > cruise * vMax * 1.15, drift: false, item: false, look: false, aim: k.gliding && cc >= 150 && ![3, 4].includes(surfAt(track, k.x + k.vx * 0.5, k.y + k.vy * 0.5)) ? 1 : 0 });
     if (updateLap(race, k) === 'cut') { out.cuts++; dropRespawn(race, k, { lift: true }); }

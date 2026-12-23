@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BASE_SPEED, BOOSTS, CC, CHARACTERS, KARTS, SURF, TRACKS } from '../../shared/constants.js';
+import { BASE_SPEED, BOOSTS, CC, CHARACTERS, DT, KARTS, SURF, TRACKS } from '../../shared/constants.js';
 import { applyBoost, dropRespawn, hitKart, kartMaxSpeed, stepKart } from '../../shared/sim/kart.js';
 import { getTrack } from '../../shared/track/index.js';
 import { GAS, ctl, loopTrack, makeRace, openField, paintRect, pilot, place, player, stadium, toGo } from './helpers.js';
@@ -103,13 +103,46 @@ test('sui curvoni derapare è più rapido, a ogni cilindrata', () => {
   }
 });
 
+// Mezzo giro di raggio 170: nelle piste non ce n'è (la curva più chiusa ha raggio medio 263). Fino a 150cc si chiude a tutto gas, a 200cc si deve anche alzare il gas.
 test('tornante stretto percorribile a tutte le cilindrate', () => {
-  const track = loopTrack(stadium(1300, 170), { hw: 80, base: SURF.VOID });
+  // La curva più chiusa delle piste vere ha raggio 263: qui si resta ben sotto, un po' meno alla cilindrata più alta.
   for (const cc of [50, 100, 150, 200]) {
+    const track = loopTrack(stadium(1300, cc === 200 ? 200 : 170), { hw: 80, base: SURF.VOID });
     const [r, k] = ready({ cc }, track);
     let falls = 0;
-    for (let i = 0; i < 12000 && !k.finished; i++) { r.setInput(0, pilot(r, k)); r.step(); falls += r.events.filter((e) => e.type === 'fall').length; }
+    for (let i = 0; i < 12000 && !k.finished; i++) { r.setInput(0, pilot(r, k, { care: cc >= 150 })); r.step(); falls += r.events.filter((e) => e.type === 'fall').length; }
     assert.ok(k.finished && falls === 0, `${cc}cc: arrivato ${k.finished}, cadute ${falls}`);
+  }
+});
+
+test('la derapata è larga quanto le curve vere delle piste', () => {
+  // Raggio medio di ogni curva (piega sotto raggio 800, almeno 35°) lungo la mezzeria di tutte le piste.
+  const radii = [], turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  for (const { id } of TRACKS) {
+    const p = getTrack(id).path, n = p.length, at = (i) => p[((i % n) + n) % n], gap = (i) => Math.hypot(at(i + 1).x - at(i).x, at(i + 1).y - at(i).y);
+    const side = p.map((_, i) => { let len = 0; for (let q = -3; q < 3; q++) len += gap(i + q); const c = turn(at(i - 3).ang, at(i + 3).ang) / len; return Math.abs(c) > 1 / 800 ? Math.sign(c) : 0; });
+    const from = side.findIndex((s, i) => s !== side[(i + n - 1) % n]);
+    for (let q = 0, e; q < n; q = e) {
+      const s = side[(from + q) % n];
+      let len = 0, arc = 0;
+      for (e = q; e < n && side[(from + e) % n] === s; e++) { len += gap(from + e); arc += turn(at(from + e).ang, at(from + e + 1).ang); }
+      if (s && Math.abs(arc) > 0.6) radii.push(len / Math.abs(arc));
+    }
+  }
+  radii.sort((a, b) => a - b);
+  const typical = radii[radii.length >> 1], tightest = radii[Math.floor(radii.length * 0.1)], widest = radii[Math.floor(radii.length * 0.9)];
+  for (const cc of [50, 100, 150, 200]) {
+    const radius = (drift, steer) => {
+      const [r, k] = ready({ cc }), v = BASE_SPEED * CC[cc].speed;
+      place(k, 2048, 2048, 0, v); Object.assign(k, { drift, steer, prevDrift: !!drift });
+      stepKart(r, k, ctl({ accel: true, drift: !!drift, steer }));
+      return v / (k.ang / DT);
+    };
+    const tight = radius(1, 1), neutral = radius(1, 0), wide = radius(1, -1), plain = radius(0, 1);
+    const seen = `${cc}cc: stretta ${tight | 0}, neutra ${neutral | 0}, larga ${wide | 0}, senza derapata ${plain | 0}; curve ${tightest | 0}/${typical | 0}/${widest | 0}`;
+    assert.ok(neutral > typical * 0.65 && neutral < typical * 1.1, seen); // senza toccare lo sterzo si segue una curva tipica
+    assert.ok(wide > widest && tight < tightest, seen);                    // allargando si tiene il curvone, stringendo la curva più chiusa
+    assert.ok(tight > plain * 0.72 && tight < plain * 0.95, seen);         // stringe più dello sterzo, ma non gira su sé stessa
   }
 });
 

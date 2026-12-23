@@ -1,5 +1,5 @@
 // Telecamera: inseguimento a molla, vista indietro, orbita all'arrivo, sorvolo della pista e podio.
-import { CAM, SCREEN } from '/shared/constants.js';
+import { CAM, RUSH, SCREEN } from '/shared/constants.js';
 import { TAU, clamp, lerp, wrapAngle } from '/shared/math.js';
 
 const ease = (t) => t * t * (3 - 2 * t);
@@ -11,14 +11,15 @@ function optics(view) {
   const k = view.h / SCREEN.H;
   return {
     hy: view.h * (split ? 0.33 : CAM.horizon),
-    focal: split ? CAM.focal * 0.74 : CAM.focal * Math.min(1.2, Math.max(0.6, Math.max(k, view.w / SCREEN.W))),
-    dist: split ? 116 : CAM.dist, height: split ? 42 : CAM.height,
+    focal: split ? CAM.focal * 0.78 : CAM.focal * Math.min(1.2, Math.max(0.6, Math.max(k, view.w / SCREEN.W))),
+    dist: split ? 106 : CAM.dist, height: split ? 38 : CAM.height,
   };
 }
 
 export function createCamera() {
-  const cam = { x: 0, y: 0, z: 52, ang: 0, turn: 0, hy: 97, focal: 260, dist: 0 };
-  const st = { ready: false, ang: 0, dist: 0, h: 0, zk: 0, push: 0, swing: 0, air: 0, x: 0, y: 0, shake: 0, shakeT: 0, clock: 0, mode: '' };
+  const cam = { x: 0, y: 0, z: CAM.height, ang: 0, turn: 0, hy: SCREEN.H * CAM.horizon, focal: CAM.focal, dist: 0 };
+  let calm = false;
+  const st = { ready: false, ang: 0, dist: 0, h: 0, zk: 0, push: 0, rush: 0, swing: 0, air: 0, x: 0, y: 0, shake: 0, shakeT: 0, clock: 0, mode: '' };
 
   const setAngle = (a) => { cam.turn += wrapAngle(a - cam.turn); cam.ang = wrapAngle(a); };
 
@@ -26,7 +27,7 @@ export function createCamera() {
     const o = optics(view);
     const jump = Math.hypot(k.x - st.x, k.y - st.y) > 260;
     st.x = k.x; st.y = k.y;
-    if (!st.ready || jump) { Object.assign(st, { ready: true, ang: k.ang, dist: o.dist, h: o.height, zk: k.z, push: 0, swing: 0, air: 0 }); }
+    if (!st.ready || jump) { Object.assign(st, { ready: true, ang: k.ang, dist: o.dist, h: o.height, zk: k.z, push: 0, rush: 0, swing: 0, air: 0 }); }
     // In derapata il muso guarda dentro la curva: la telecamera resta indietro e lascia vedere il fianco.
     const spinning = k.spinT > 0 || k.respawnT > 0;
     st.swing += ((k.drift && !spinning ? -k.drift * 0.2 : 0) - st.swing) * damp(5, dt);
@@ -34,13 +35,15 @@ export function createCamera() {
     st.ang += lag * damp(spinning ? 2 : k.drift ? 6.5 : 9, dt);
     const boost = k.boostT > 0 || k.bulletT > 0 ? 1 : 0;
     st.push += (boost - st.push) * damp(boost ? 9 : 3, dt);
+    const rush = calm ? 0 : clamp((Math.abs(k.speed || 0) - RUSH.from) / (RUSH.full - RUSH.from), 0, 1);
+    st.rush += (rush - st.rush) * damp(3, dt);
     const air = k.gliding ? 1 : 0, small = k.shrinkT > 0 ? 1 : 0;
     st.dist += (o.dist + air * 34 - small * 16 + clamp(Math.abs(k.speed || 0) / 300, 0, 1.4) * 5 - st.dist) * damp(4, dt);
     st.h += (o.height + air * 20 - small * 6 - st.h) * damp(4, dt);
     st.zk += (Math.max(0, k.z) - st.zk) * damp(k.gliding ? 9 : 7, dt);
     // L'orizzonte sale in planata e segue la picchiata: anche lui a molla, o la visuale salterebbe al decollo e all'atterraggio.
     st.air += ((k.gliding ? clamp(k.pitch || 0, -1, 1) * 5 - view.h * 0.05 : 0) - st.air) * damp(6, dt);
-    cam.focal = o.focal * (1 - st.push * 0.13);
+    cam.focal = o.focal * (1 - st.push * RUSH.boostFov - st.rush * RUSH.fov);
     const dist = st.dist + st.push * 8, back = view.lookBack ? Math.PI : 0;
     const a = st.ang + back;
     setAngle(a);
@@ -92,6 +95,8 @@ export function createCamera() {
 
   return {
     cam,
+    /** Meno movimento: la visuale non si apre con la velocità. */
+    setCalm(on) { calm = !!on; },
     /** Scossa: `power` circa in pixel. */
     kick(power) { st.shake = Math.min(12, Math.max(st.shake, power)); },
     reset() { st.ready = false; st.shake = 0; st.clock = 0; },

@@ -86,8 +86,8 @@ export function place(k, x, y, ang, v = 0) {
   return k;
 }
 
-/** Pilota di prova: insegue la traiettoria, frena dove serve e, se `drift`, derapa nelle curve. */
-export function pilot(race, k, { drift = true } = {}) {
+/** Pilota di prova: insegue la traiettoria, frena dove serve e, se `drift`, derapa nelle curve. `care`: se in derapata va largo alza il gas e frena. */
+export function pilot(race, k, { drift = true, care = false } = {}) {
   const { line, path, length } = race.track, n = line.length, step = length / n, v = Math.max(80, k.speed);
   const at = (d) => line[(k.seg + Math.round(d / step)) % n];
   const p = at(60 + v * 0.32), want = angleDiff(Math.atan2(p.y - k.y, p.x - k.x), k.ang);
@@ -99,8 +99,8 @@ export function pilot(race, k, { drift = true } = {}) {
     steer = clamp(want * 3 - k.drift * 0.35, -1, 1);
   } else if (drift && Math.abs(bend) > 0.42 && want * bend > 0 && k.speed > 170) { hold = true; steer = Math.sign(bend) * Math.max(0.5, Math.abs(steer)); }
   if (k.hopT > 0 && !k.drift) hold = drift;
-  const fast = k.speed > 435 * at(v * 0.5).speed ** 1.2 && Math.abs(want) > 0.3;
-  return ctl({ accel: !fast, brake: fast && Math.abs(want) > 0.7, drift: hold, steer });
+  const fast = k.speed > 435 * at(v * 0.5).speed ** 1.2 && Math.abs(want) > 0.3, wide = care && k.drift !== 0 && want * k.drift > 0.3;
+  return ctl({ accel: !fast && !wide, brake: (fast && Math.abs(want) > 0.7) || (wide && want * k.drift > 0.5), drift: hold, steer });
 }
 
 /** Quanto il cerchio del kart entra nei muri (0 = libero). */

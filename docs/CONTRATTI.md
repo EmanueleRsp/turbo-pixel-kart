@@ -41,7 +41,7 @@ Avanti = (cos a, sin a). Destra = (−sin a, cos a). `steer` positivo = destra =
   walls: [{pts:[[x,y]...], h, tex:'barrier'|'fence'|'rock'|'neon'|'ice'|'wood'}],  // polilinee; già rasterizzate in surf come WALL
   boxes: [{x,y}], coins: [{x,y}],
   pads: [{x,y,ang,w,l}],                                        // freccia turbo (già rasterizzata BOOST)
-  ramps: [{x,y,ang,w,l,kind:'ramp'|'glide',power}],             // rasterizzate RAMP/GLIDE; power = vz impressa (tipico 190 rampa, 300 planata)
+  ramps: [{x,y,ang,w,l,kind:'ramp'|'glide',power}],             // rasterizzate RAMP/GLIDE; power = vz impressa (tipico 190 rampa, 300 planata); sulle rampe kart.js la divide per PACE, così il salto resta lungo come lo disegna la pista
   decals: [{kind:'finish'|'arrow'|'conveyor'|'crack'|'puddle', x,y,ang,w,l}], // solo grafica
   scenery: [{kind,x,y,scale,solid:bool,r}],                     // cartelloni e oggetti; se solid il kart ci sbatte (raggio r)
   hazards: [{kind,x,y,r,hit:'spin'|'tumble'|'squash'|'bump', ...parametri per hazardState}],

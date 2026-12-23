@@ -224,7 +224,7 @@ test('messaggi malformati, giganti, a raffica: il server resta in piedi e gli al
   const closed = (w) => new Promise((ok) => w.on('close', ok));
   const junk = await open(), end = closed(junk);
   for (const m of ['', '{', '[]', 'null', '{"t":1}', '{"t":"__proto__"}', '{"t":"start"}', Buffer.from([1, 2, 3]), Buffer.alloc(0), Buffer.from([99]), '"x"']) junk.send(m);
-  junk.send(JSON.stringify({ t: 'hello', v: 1, name: { a: 1 }, char: ['x'], body: '../../', token: { length: 9 } }));
+  junk.send(JSON.stringify({ t: 'hello', v: PROTOCOL, name: { a: 1 }, char: ['x'], body: '../../', token: { length: 9 } }));
   await until(() => room.members.size === 2);
   const m = [...room.members.values()].at(-1);
   assert.match(m.name, /^Pilota/); assert.equal(m.char, 'gatto');
@@ -233,7 +233,7 @@ test('messaggi malformati, giganti, a raffica: il server resta in piedi e gli al
   assert.equal(await end, CLOSE.ABUSE);
   const giant = await open(), end2 = closed(giant); giant.send('x'.repeat(100000)); assert.equal(await end2, 1009);
   const flood = await open(), end3 = closed(flood);
-  flood.send(JSON.stringify({ t: 'hello', v: 1, name: 'Raffica' }));
+  flood.send(JSON.stringify({ t: 'hello', v: PROTOCOL, name: 'Raffica' }));
   for (let i = 0; i < 2000; i++) flood.send(JSON.stringify({ t: 'profile', name: `N${i}` }));
   assert.equal(await end3, CLOSE.ABUSE);
   const old = await open(), end4 = closed(old); old.send(JSON.stringify({ t: 'hello', v: 999 })); assert.equal(await end4, CLOSE.VERSION);

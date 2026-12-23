@@ -92,8 +92,8 @@ function wantsDrift(race, k, r, v) {
   if (ai.noDrift > 0 || !k.onGround || k.gliding || ai.slipKind === 'dritto' || v < cruiseSpeed(race, k) * 0.6 || k.inkT > 0 && (k.idx + race.tick >> 6) % 3 === 0) return 0;
   // Fuori traiettoria e con lo sterzo già al limite: derapare è l'unico modo di stringere.
   if (Math.abs(aim.need) > 1.3 && Math.abs(aim.err) > 0.36 && Math.abs(aim.err) < 1.4 && (k.skill ?? 0.6) > 0.3) return Math.sign(aim.err);
-  // Il saltello dura circa un terzo di secondo: si imposta la derapata guardando dove si atterrerà.
-  const j = ai.i + Math.round((v * 0.3) / r.step);
+  // Il saltello dura circa un quarto di secondo: si imposta la derapata guardando dove si atterrerà.
+  const j = ai.i + Math.round((v * 0.24) / r.step);
   if (!r.closed && j >= r.n - 4) return 0;
   const i = r.closed ? j % r.n : j, arc = r.arc[i], skill = k.skill ?? 0.6;
   const least = DRIFT_ARC + 0.5 * (1 - skill) + 0.25 * (1 - pilotOf(k).drift);
@@ -138,9 +138,12 @@ function handleSpeed(race, k, r, v, out) {
     // Chi non è bravo frena un po' prima del necessario.
     limit = Math.min(limit, cornerSpeed(race, k, r.curv[i], drifting || Math.abs(r.arc[i]) > 0.9) * (0.94 + 0.12 * skill) + Math.max(0, d - 40) * 0.7);
   }
+  // Verso un salto si alza il gas quando si è ancora dritti: chi stacca più forte della crociera atterra lungo, sul muro esterno.
+  const leap = k.onGround && r.leap?.[ai.i] > 0;
+  if (leap) limit = Math.min(limit, cruiseSpeed(race, k) * 0.95);
   const off = Math.abs(aim.err);
   if (off > 1.1 && v > 120) limit = Math.min(limit, 130);
-  if (v > limit * 1.12) { out.accel = false; out.brake = true; } else if (v > limit) out.accel = false;
+  if (v > limit * (leap ? 1.02 : 1.12)) { out.accel = false; out.brake = true; } else if (v > limit) out.accel = false;
 }
 
 /** Sull'orlo: se tra poco si cade, si molla la derapata, si torna verso il centro e semmai si frena. */
@@ -155,7 +158,7 @@ function avoidEdge(race, k, r, v, out) {
   if (ai.dir) endDrift(k, 20);
   out.drift = false;
   out.steer = clamp(out.steer - Math.sign(outside || d) * 0.8, -1, 1);
-  if (outside || look(0.2)) { out.accel = false; out.brake = true; }
+  if ((outside || look(0.2)) && !r.leap?.[ai.i]) { out.accel = false; out.brake = true; } // verso una rampa non si frena: si staccherebbe di traverso
 }
 
 // --- Aria -----------------------------------------------------------------------------------------------------------

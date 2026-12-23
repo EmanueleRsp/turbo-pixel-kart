@@ -34,7 +34,7 @@ export const LAUNCH_DIST = 28;         // distanza dal centro del kart a cui nas
 export const HELD_DIST = 27;
 export const ORBIT_R = 31;
 export const ORBIT_R_OTTO = 36;
-export const ORBIT_SPIN = 0.15;        // rad/tick: abbastanza veloce da coprire tutto il giro con tre pezzi
+export const ORBIT_SPIN = 0.22;        // rad/tick: abbastanza veloce da coprire tutto il giro con tre pezzi
 
 export const BLAST = Object.freeze({ bomba: 82, corona: 56 });
 export const BLAST_HOT = 14;           // tick in cui l'esplosione fa danno

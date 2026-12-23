@@ -3,7 +3,7 @@
 import { CHARACTERS, KARTS, TRACKS, ARENAS, CUPS, MAX_KARTS, packInput, unpackInput } from '../constants.js';
 import { ByteWriter, ByteReader } from './bytes.js';
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 export const WS_PATH = '/ws';
 
 /** Messaggi binari (primo byte). Tutto il resto è JSON con un campo `t`. */

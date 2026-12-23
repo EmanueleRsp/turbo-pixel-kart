@@ -20,9 +20,11 @@ export const MODE = Object.freeze({ RACE: 'race', TRIAL: 'trial', BATTLE: 'battl
 export const COUNTDOWN_TICKS = 4 * TICK; // 3-2-1-VIA: 'countdown' {n} a 3,2,1 e 'go' allo zero
 
 /** Velocità massima di base (unità/s) prima di statistiche, monete e turbo. */
-export const BASE_SPEED = 300;
+export const BASE_SPEED = 336;
+/** Quanto il gioco è più svelto dei 300 su cui sono disegnate le piste: scala ciò che deve restare al passo (salti, freno, spinta). */
+export const PACE = BASE_SPEED / 300;
 export const CC = Object.freeze({
-  50: { speed: 0.82, bot: 0.89 }, 100: { speed: 1.0, bot: 0.93 },
+  50: { speed: 0.82, bot: 0.86 }, 100: { speed: 1.0, bot: 0.93 },
   150: { speed: 1.18, bot: 0.935 }, 200: { speed: 1.45, bot: 0.905 },
 });
 
@@ -121,7 +123,9 @@ export const BATTLE = Object.freeze({ balloons: 5, seconds: 180 });
 
 /** Schermo logico e telecamera predefinita. */
 export const SCREEN = Object.freeze({ W: 480, H: 270 });
-export const CAM = Object.freeze({ dist: 110, height: 52, focal: 260, horizon: 0.36 });
+export const CAM = Object.freeze({ dist: 98, height: 46, focal: 225, horizon: 0.37 });
+/** Senso di velocità: tra `from` e `full` (unità/s, assolute: la 200cc ne ha più della 50cc) la visuale si apre e compaiono le linee. */
+export const RUSH = Object.freeze({ from: 220, full: 480, fov: 0.1, boostFov: 0.1, lines: 0.5 });
 export const KART_ANGLES = 24;    // fotogrammi per giro degli sprite dei kart
 
 /** Bit del comando di gioco (vedi packInput). */
