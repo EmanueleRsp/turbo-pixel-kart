@@ -10,10 +10,12 @@ export function createFocus({ input, audio, wrap = true }) {
     const cx = cur.x + cur.w / 2, cy = cur.y + cur.h / 2;
     const list = zones.filter((z) => !z.chrome && !z.off && z !== cur);
     const vert = dir === 'up' || dir === 'down', s = dir === 'up' || dir === 'left' ? -1 : 1;
+    // Di lato vince chi sta sulla stessa riga: una voce più vicina ma di un'altra riga renderebbe irraggiungibile quella accanto.
+    const aside = (z) => (vert || Math.min(cur.y + cur.h, z.y + z.h) - Math.max(cur.y, z.y) >= Math.min(cur.h, z.h) / 2 ? 0 : 1000);
     let best = null, score = Infinity, far = null, farScore = -Infinity;
     for (const z of list) {
       const dx = z.x + z.w / 2 - cx, dy = z.y + z.h / 2 - cy;
-      const along = (vert ? dy : dx) * s, off = Math.abs(vert ? dx : dy);
+      const along = (vert ? dy : dx) * s, off = Math.abs(vert ? dx : dy) + aside(z);
       // Una riga accanto di poco sfalsata non conta come «sotto».
       const min = (vert ? cur.h : cur.w) * 0.3;
       if (along > min) { const v = along + off * 2; if (v < score) { score = v; best = z; } }

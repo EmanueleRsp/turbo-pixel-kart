@@ -119,7 +119,12 @@ export function createRoomView({ art, input, audio, chrome, act }) {
       ['skill', 'Bot', NET_SKILLS.find((k) => k.id === s.skill).name, s.fill < 2],
       ...(battle ? [] : [['items', 'Oggetti', s.items ? 'Sì' : 'No'], ['mirror', 'Specchio', s.mirror ? 'Sì' : 'No']]),
     ];
-    if (host) { rows.forEach(([id, label, value, off], i) => chrome.row(ctx, nav, id, label, value, x, 105 + i * 16, RIGHT.w, { off, h: 15, valueW: 124 })); return; }
+    if (host) {
+      // Scendendo dall'ultima regola si arriva al via, e salendo dalla prima pure: è lì che si va quasi sempre.
+      const last = rows.findLast(([, , , off]) => !off)[0];
+      rows.forEach(([id, label, value, off], i) => chrome.row(ctx, nav, id, label, value, x, 105 + i * 16, RIGHT.w, { off, h: 15, valueW: 124, to: { ...(i ? {} : { up: 'start' }), ...(id === last ? { down: 'start' } : {}) } }));
+      return;
+    }
     board(ctx, x, 105, RIGHT.w, 111, { accent: C.teal });
     rows.forEach(([, label, value, off], i) => {
       const y = 112 + i * 14;

@@ -223,3 +223,22 @@ test('pausa: scendere lungo le voci non tocca i volumi, sinistra e destra sì', 
   tap('ArrowDown'); tap('ArrowDown'); tap('ArrowLeft'); assert.deepEqual(app.save.options, { music: 0.6, sfx: 0.8 });
   assert.equal(tap('Escape'), 'resume');
 });
+
+test('stanza LAN: al via si arriva con le sole direzioni, di lato e scendendo dalle regole', async () => {
+  const ctx = new Proxy({}, { get: (o, k) => o[k] ?? (() => ({ data: new Uint8ClampedArray(4) })), set: (o, k, v) => { o[k] = v; return true; } });
+  globalThis.document.createElement = () => ({ getContext: () => ctx, width: 0, height: 0 });
+  globalThis.location = { hostname: '192.168.1.7', host: '192.168.1.7:4242', port: '4242' };
+  const { createRoomView } = await import('../../client/net/ui-room.js'), { createChrome } = await import('../../client/ui/chrome.js');
+  const art = { text: () => 0, measure: () => 0, portrait: () => ({}) }, audio = { sfx() {} };
+  const view = createRoomView({ art, input, audio, chrome: createChrome({ art, input, audio }), act: {} });
+  const base = { track: 'prato', cup: 'x', arena: 'x', cc: 100, fill: 4, skill: 'x', items: true, mirror: false };
+  const { NET_MODES, NET_SKILLS, STAGE } = await import('../../shared/net/protocol.js'), { ARENAS, CUPS } = await import('../../shared/constants.js');
+  for (const { id: mode } of NET_MODES) for (const fill of [0, 4]) {
+    const room = { stage: STAGE.LOBBY, host: 1, members: [{ id: 1, name: 'Io', char: 'gatto', on: true, ping: 1 }], settings: { ...base, mode, fill, cup: CUPS[0].id, arena: ARENAS[0].id, skill: NET_SKILLS[0].id } };
+    const go = (from, code) => { view.nav.sel = from; view.draw(ctx, room, 1, {}); press(code); poll(); view.update(0.02, room, 1); view.draw(ctx, room, 1, {}); fire('keyup', { code }); poll(); return view.nav.sel; };
+    go('mode', 'KeyX');
+    const last = mode === 'battaglia' ? (fill < 2 ? 'fill' : 'skill') : 'mirror';
+    assert.equal(go('spect', 'ArrowRight'), 'start', `${mode}/${fill}: di lato`);
+    assert.equal(go('start', 'ArrowLeft'), 'spect'); assert.equal(go(last, 'ArrowDown'), 'start', `${mode}/${fill}: scendendo`); assert.equal(go('start', 'ArrowUp'), last);
+  }
+});
