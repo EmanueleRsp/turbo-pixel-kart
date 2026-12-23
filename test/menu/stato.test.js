@@ -46,6 +46,16 @@ test('i salvataggi di quando si giocava al massimo in due si caricano ancora', (
   }
 });
 
+test('i tempi della guida di prima restano da parte e la bacheca riparte vuota', () => {
+  const slow = { total: { ticks: 900, char: 'gatto', body: 'moto' }, lap: null };
+  const st = memory({ [KEY]: JSON.stringify({ v: 1, records: { 'neon:150': slow }, trophies: { 'saetta:100': { rank: 1, stars: 2, points: 55 } } }) });
+  const s = createSave(st);
+  assert.equal(s.record('neon', '150').total, null); assert.equal(s.oldRecords['neon:150'].total.ticks, 900); assert.equal(s.trophy('saetta', '100').rank, 1);
+  s.addTime('neon', '150', { total: 950, lap: 300, char: 'gatto', body: 'moto' });
+  const again = createSave(st);
+  assert.equal(again.record('neon', '150').total.ticks, 950); assert.equal(again.oldRecords['neon:150'].total.ticks, 900);
+});
+
 test('senza spazio o senza permessi il gioco va avanti', () => {
   const s = createSave({ getItem: () => null, setItem: () => { throw new Error('quota'); }, removeItem: () => {} });
   assert.equal(s.persist(), false); assert.equal(s.setGhost('prato', '50', {}), false);
