@@ -1,6 +1,7 @@
 import './loader.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 const { SFX, SFX_ALIAS } = await import('../../client/audio/sfx-defs.js');
 const { renderSound } = await import('../../client/audio/dsp.js');
 const { DRUMS } = await import('../../client/audio/drums.js');
@@ -13,7 +14,7 @@ const SR = 22050;
 
 const EVENTS = `countdown go rocketStart stall hop driftStart driftLevel miniTurbo boost trick land bump wall fall respawn slipstream glideStart
   glideEnd antigravBoost boxHit itemGot itemUse itemHit blocked coin coinsLost explosion shellBounce entityGone lightning ink starStart starEnd
-  bulletStart bulletEnd horn steal plantBite lap finalLap finish wrongWay raceOver balloonLost balloonStolen eliminated redWarning blueWarning`.split(/\s+/);
+  bulletStart bulletEnd horn honk steal plantBite lap finalLap finish wrongWay raceOver balloonLost balloonStolen eliminated redWarning blueWarning trackWarn trackChange letter crate crystal powerUp portal door ring`.split(/\s+/);
 
 test('ogni suono si sente, non satura, comincia e finisce senza scatti', () => {
   for (const [name, def] of Object.entries({ ...SFX, ...DRUMS })) {
@@ -45,7 +46,7 @@ test('i suoni sono distinti tra loro', () => {
 
 test('ogni evento del contratto ha un suono o è dichiarato muto', () => {
   const karts = [{ x: 0, y: 0, ang: 0 }, { x: 100, y: 0, ang: 0 }], ctx = { karts, localIdxs: [0], theme: 'prato' };
-  const samples = { boost: { kind: 'pad' }, itemUse: { item: 'disco' }, coinsLost: { n: 2 } };
+  const samples = { boost: { kind: 'pad' }, itemUse: { item: 'disco' }, coinsLost: { n: 2 }, crate: { s: 2, left: 5 } };
   for (const type of EVENTS) {
     if (SILENT.includes(type)) continue;
     assert.ok(MAP[type], type);
@@ -59,6 +60,12 @@ test('ogni evento del contratto ha un suono o è dichiarato muto', () => {
   assert.equal(soundFor({ type: 'fall', k: 0, surf: SURF.VOID }, ctx).name, 'caduta');
   assert.equal(soundFor({ type: 'lap', k: 1 }, ctx), null, 'il giro altrui non suona');
   for (const to of Object.values(SFX_ALIAS)) assert.ok(SFX[to], to);
+});
+
+test('nessun nome di suono è scritto due volte: il secondo coprirebbe il primo in silenzio', () => {
+  const src = readFileSync(new URL('../../client/audio/sfx-defs.js', import.meta.url), 'utf8'), names = [...src.matchAll(/^  (\w+): \{ g:/gm)].map((m) => m[1]);
+  assert.ok(names.length > 60);
+  assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), []);
 });
 
 test('distanza e lato', () => {

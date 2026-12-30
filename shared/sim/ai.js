@@ -3,7 +3,7 @@
 import { MODE, PHASE } from '../constants.js';
 import { driveBattle } from './ai/battle.js';
 import { driveRace } from './ai/drive.js';
-import { useItems } from './ai/gadgets.js';
+import { shakeOff, useItems } from './ai/gadgets.js';
 import { createBrain, updatePace, updateSlip } from './ai/persona.js';
 
 const PACE_EVERY = 15;
@@ -22,5 +22,6 @@ export function thinkBot(race, k) {
   updateSlip(race, k);
   if (race.config.mode === MODE.BATTLE) driveBattle(race, k, out); else driveRace(race, k, out);
   useItems(race, k, out);
+  shakeOff(race, k, out);
   return out;
 }

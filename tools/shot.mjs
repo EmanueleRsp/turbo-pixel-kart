@@ -7,11 +7,28 @@ import { readdirSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-export async function launch(args = []) {
+export async function launch(args = [], options = {}) {
   const base = join(homedir(), '.cache/ms-playwright');
   const dir = existsSync(base) ? readdirSync(base).filter((d) => /^chromium-\d+$/.test(d)).sort().pop() : null;
   const executablePath = process.env.CHROME || (dir ? join(base, dir, 'chrome-linux64/chrome') : undefined);
-  return chromium.launch({ executablePath, headless: true, args: ['--autoplay-policy=no-user-gesture-required', ...args] });
+  return isolate(await chromium.launch({ executablePath, headless: true, args: ['--autoplay-policy=no-user-gesture-required', ...args], ...options }));
+}
+
+/** Nella pagina: i controller collegati a questo computer non esistono. Una prova può metterne di finti ridefinendo getGamepads. */
+function senzaControllerVeri() {
+  Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [] });
+  for (const type of ['gamepadconnected', 'gamepaddisconnected']) addEventListener(type, (e) => { if (e.isTrusted) e.stopImmediatePropagation(); }, true);
+}
+/** Senza questo, chi gioca sullo stesso computer sente vibrare il controller per le gare delle prove, e i suoi tasti finiscono nelle prove. */
+function isolate(browser) {
+  const open = browser.newContext.bind(browser);
+  browser.newContext = async (options) => { const context = await open(options); await context.addInitScript(senzaControllerVeri); return context; };
+  browser.newPage = async (options) => {
+    const context = await browser.newContext(options), page = await context.newPage();
+    page.once('close', () => context.close().catch(() => {}));
+    return page;
+  };
+  return browser;
 }
 
 if (process.argv[1]?.endsWith('shot.mjs')) {

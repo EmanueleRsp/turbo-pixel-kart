@@ -1,6 +1,7 @@
 // Gli indirizzi da dare agli amici: solo quelli raggiungibili dalla rete di casa o dell'ufficio.
 import { networkInterfaces } from 'node:os';
 import { readFileSync } from 'node:fs';
+import { LAN_PORT } from '../shared/net/lan.js';
 
 const VIRTUAL = /^(lo|docker|br-|veth|virbr|vmnet|vboxnet|vnet|tun|tap|wg|zt|utun|awdl|llw|bridge|cni|flannel|cali|podman|lxc|lxd|incus|kube|nerdctl)|vEthernet|VirtualBox|VMware|Hyper-V|Loopback|WSL/i;
 // La fascia 100.64/10 è anche di alcuni operatori: su una scheda di rete vera non basta a dire Tailscale.
@@ -34,7 +35,9 @@ const read = (path) => { try { return readFileSync(path, 'utf8'); } catch { retu
 export function firewallHint(port, platform = process.platform, readText = read, subnet = lanSubnet()) {
   if (platform === 'win32') return 'Se Windows chiede il permesso per Node.js, consenti le reti private.';
   if (platform === 'darwin') return 'Se il Mac chiede di accettare connessioni in entrata per node, consenti.';
-  if (/^\s*ENABLED\s*=\s*yes/im.test(readText('/etc/ufw/ufw.conf'))) return `Il firewall è attivo. Se gli altri non entrano: sudo ufw allow ${subnet ? `from ${subnet} to any port ${port} proto tcp` : `${port}/tcp`}`;
-  if (readText('/run/firewalld.pid') || readText('/var/run/firewalld.pid')) return `Il firewall è attivo. Se gli altri non entrano: sudo firewall-cmd ${subnet ? `--add-rich-rule='rule family=ipv4 source address=${subnet} port port=${port} protocol=tcp accept'` : `--add-port=${port}/tcp`}`;
-  return `Se gli altri non entrano, controlla che il firewall lasci passare la porta ${port}.`;
+  // Due porte: quella del gioco, e quella su cui i giochi si annunciano per comparire nell'elenco delle lobby.
+  const ports = [[port, 'tcp'], [LAN_PORT, 'udp']], cmd = (one) => ports.map(([n, kind]) => `sudo ${one(n, kind)}`).join(' && ');
+  if (/^\s*ENABLED\s*=\s*yes/im.test(readText('/etc/ufw/ufw.conf'))) return `Il firewall è attivo. Se gli altri non entrano o non vedono la tua lobby: ${cmd((n, kind) => `ufw allow ${subnet ? `from ${subnet} to any port ${n} proto ${kind}` : `${n}/${kind}`}`)}`;
+  if (readText('/run/firewalld.pid') || readText('/var/run/firewalld.pid')) return `Il firewall è attivo. Se gli altri non entrano o non vedono la tua lobby: ${cmd((n, kind) => `firewall-cmd ${subnet ? `--add-rich-rule='rule family=ipv4 source address=${subnet} port port=${n} protocol=${kind} accept'` : `--add-port=${n}/${kind}`}`)}`;
+  return `Se gli altri non entrano o non vedono la tua lobby, controlla che il firewall lasci passare le porte ${port} (TCP) e ${LAN_PORT} (UDP).`;
 }

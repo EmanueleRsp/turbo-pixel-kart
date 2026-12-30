@@ -3,6 +3,7 @@ import { BASE_SPEED, SURF, PHASE } from '/shared/constants.js';
 import { getWave, panner, toBuffer } from './synth.js';
 import { spatial } from './spatial.js';
 import { Rng } from '/shared/math.js';
+import { seenHere } from '../game/veil.js';
 
 export const RIVALS = 3;
 const TAU_FAST = 0.035, TAU_SLOW = 0.09;
@@ -122,7 +123,7 @@ class Motor {
 export class Motors {
   constructor(ctx, out) { this.ctx = ctx; this.out = out; this.local = new Map(); this.rivals = []; this.lastAt = -1; }
 
-  update(frame, localIdxs) {
+  update(frame, localIdxs, seats = localIdxs) {
     const { karts, phase } = frame;
     this.lastAt = this.ctx.currentTime;
     const ears = localIdxs.map((i) => karts[i]).filter(Boolean), share = 1 / Math.sqrt(Math.max(1, ears.length));
@@ -133,7 +134,7 @@ export class Motors {
       if (!this.local.has(i)) this.local.set(i, new Motor(this.ctx, this.out, true));
       this.local.get(i).set(karts[i], phase, share, ears.length > 1 ? (n % 2 ? 0.4 : -0.4) : 0);
     });
-    const near = karts.filter((k) => !localIdxs.includes(k.idx) && !k.out && !k.isGhost)
+    const near = karts.filter((k) => !localIdxs.includes(k.idx) && !k.out && !k.isGhost && seenHere(karts, seats, k))
       .map((k) => ({ k, s: spatial(k.x, k.y, ears) })).filter((r) => r.s.vol > 0.02)
       .sort((a, b) => b.s.vol - a.s.vol).slice(0, RIVALS);
     // Ogni voce resta sul suo kart finché è tra i vicini: cambiarla di colpo si sentirebbe.

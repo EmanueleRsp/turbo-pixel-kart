@@ -1,38 +1,42 @@
 // Bilanciamento: gare complete di soli bot su tutte le piste e arene, in parallelo, con tabella dei risultati.
 // uso: node tools/sim-races.mjs [--semi=6] [--piste=prato,neon] [--cc=50,100,150,200,specchio] [--bravura=mista|0.6]
-//                               [--oggetti=no] [--battaglie=no] [--vittorie=1500] [--json=file] [--processi=N]
+//                               [--oggetti=no] [--battaglie=no] [--vittorie=1500] [--equilibrio=2400] [--json=file] [--processi=N]
 // --bravura=mista usa la stessa griglia dei menu (difficile a 150/200cc, normale a 100, facile a 50).
 // --vittorie=N aggiunge N gare a 150cc con bravura identica e piloti e kart a caso, per misurare le quote di vittoria.
+// --equilibrio=N fa solo le gare che pareggiano i kart: N a 100cc e N a 150cc, con la bravura dei menu e ogni kart presente lo
+// stesso numero di volte; se ci sono kart da vincere, altre N per cilindrata con tutti insieme. Ognuno deve stare tra 0,85 e 1,15.
+// Con 2400 gare l'errore tipico è 0,05 per riga di cilindrata: per un verdetto ne servono almeno 6000.
 // Esce con 1 se una condizione di bilanciamento non è rispettata.
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { writeFileSync } from 'node:fs';
-import { ARENAS, CHARACTERS, KARTS, MODE, TICK, TRACKS } from '../shared/constants.js';
+import { ARENAS, CHARACTERS, FREE_KARTS, KARTS, MODE, TICK, TRACKS } from '../shared/constants.js';
 import { Rng } from '../shared/math.js';
 import { createRace } from '../shared/sim/race.js';
 
-const CLASS_SKILL = { 50: 0.3, 100: 0.6, 150: 0.88, 200: 0.88 };
+const CLASS_SKILL = { 50: 0.25, 100: 0.6, 150: 0.88, 200: 0.88 };
 const STILL_SPEED = 25, SAME_SPOT = 60, WARM_UP = 8 * TICK;
 
 /** Dodici piloti a caso. `same`: tutti con la stessa bravura e accoppiamenti liberi, per confrontare i mezzi. */
-function grid(seed, skill, same, n = 12) {
+function grid(seed, skill, same, n = 12, bodies = null) {
   const rng = new Rng(seed * 7919 + 13), chars = [...CHARACTERS, ...CHARACTERS].map((c) => c.id);
   for (let i = chars.length - 1; i > 0; i--) { const j = rng.int(i + 1); [chars[i], chars[j]] = [chars[j], chars[i]]; }
+  if (bodies) for (let i = bodies.length - 1; i > 0; i--) { const j = rng.int(i + 1); [bodies[i], bodies[j]] = [bodies[j], bodies[i]]; }
   return Array.from({ length: n }, (_, i) => ({
-    id: `b${i}`, name: `Bot ${i}`, char: same ? rng.pick(CHARACTERS).id : chars[i], body: rng.pick(KARTS).id, bot: true,
+    id: `b${i}`, name: `Bot ${i}`, char: same ? rng.pick(CHARACTERS).id : chars[i], body: bodies?.[i] ?? rng.pick(FREE_KARTS).id, bot: true,
     skill: same ? skill : Math.max(0.05, Math.min(1, skill + (i < 2 ? 0.1 : rng.range(-0.16, 0.06)))),
   }));
 }
 
 /** Una gara (o battaglia) dall'inizio alla fine, con le misure che servono. */
 export function runRace(job) {
-  const players = grid(job.seed, job.skill, job.same, job.n);
+  const players = grid(job.seed, job.skill, job.same, job.n, job.bodies?.slice());
   const race = createRace({ trackId: job.track, mode: job.battle ? MODE.BATTLE : MODE.RACE, cc: job.cc, mirror: !!job.mirror, seed: job.seed, items: job.items !== false, players });
   const still = race.karts.map(() => 0), spots = race.karts.map(() => ({ x: 0, y: 0, t: 0 })), out = { ...job, falls: 0, hits: 0, walls: 0, uses: 0, mini: [0, 0, 0], tricks: 0, rockets: 0, passes: 0, still: 0, stillAt: null, spot: 0, spotAt: null, laps: [], used: {}, hitBy: {} };
   let ranks = race.karts.map((k) => k.rank), ticks = 0;
   const t0 = performance.now();
-  while (!race.isOver() && ticks++ < 420 * TICK) {
+  while (!race.isOver() && !(job.quick && race.finishOrder.length) && ticks++ < 420 * TICK) {
     race.step();
     for (const e of race.events) {
       if (e.type === 'fall') out.falls++; else if (e.type === 'itemHit') { out.hits++; const by = e.item ?? 'schiacciato'; out.hitBy[by] = (out.hitBy[by] || 0) + 1; } else if (e.type === 'wall') out.walls++;
@@ -151,6 +155,17 @@ function winTable(results) {
   check(pairs[0].ratio <= 2, `coppia ${pairs[0].key}: ${pairs[0].ratio.toFixed(2)} volte la quota attesa (${pairs[0].wins} vittorie su ${pairs[0].n} presenze)`);
 }
 
+/** Quote di vittoria dei kart, per cilindrata e in tutto. */
+function balanceTable(results) {
+  const order = KARTS.map((k) => k.id), row = (rs) => shares(rs, (o) => o.body).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+  console.log('\nEQUILIBRIO DEI KART: vittorie su quelle attese (tra parentesi il piazzamento medio, atteso 6,5)');
+  for (const [set, all] of Map.groupBy(results, (r) => r.set)) for (const [name, rs] of [...[...Map.groupBy(all, (r) => r.cc)].map(([cc, rs]) => [`${cc}cc`, rs]), ['insieme', all]]) {
+    const list = row(rs);
+    console.log(`${set}, ${name}, ${rs.length} gare: `.padEnd(34), list.map((s) => `${s.key} ${s.ratio.toFixed(2)} (${s.place.toFixed(1)})`).join('  '));
+    for (const s of list) check(s.ratio >= 0.85 && s.ratio <= 1.15, `${set}, ${name}: ${s.key} vince ${s.ratio.toFixed(2)} volte l'atteso`);
+  }
+}
+
 async function main() {
   const args = Object.fromEntries(process.argv.slice(2).map((a) => { const [k, v = 'si'] = a.replace(/^--/, '').split('='); return [k, v]; }));
   const seeds = Number(args.semi ?? 6), classes = (args.cc ?? '50,100,150,200,specchio').split(','), workers = Number(args.processi ?? Math.max(1, availableParallelism() - 4));
@@ -160,14 +175,20 @@ async function main() {
     const mirror = cls === 'specchio', cc = mirror ? 150 : Number(cls), fixed = Number(args.bravura);
     jobs.push({ kind: 'gara', track, cc, mirror, seed: s * 101 + cc, skill: Number.isFinite(fixed) ? fixed : CLASS_SKILL[cc], items: args.oggetti !== 'no' });
   }
-  if (args.battaglie !== 'no') for (const track of arenas) for (const n of [4, 8, 12]) for (let s = 1; s <= seeds * 2; s++) jobs.push({ kind: 'battaglia', battle: true, track, cc: 100, seed: s * 37 + n, skill: 0.6, n });
-  for (let i = 0; i < Number(args.vittorie ?? 0); i++) jobs.push({ kind: 'vittorie', track: tracks[i % tracks.length], cc: 150, seed: 5000 + i, skill: Number(args.bravura) || 0.7, same: true });
+  if (args.equilibrio) {
+    jobs.length = 0;
+    const free = FREE_KARTS.map((k) => k.id), sets = [['di tutti', [...free, ...free]]];
+    if (KARTS.length > free.length) sets.push(['tutti e dodici', KARTS.map((k) => k.id)]);
+    for (const [set, bodies] of sets) for (const cc of [100, 150]) for (let i = 0; i < Number(args.equilibrio); i++) jobs.push({ kind: 'equilibrio', set, bodies: bodies.slice(0, 12), track: tracks[i % tracks.length], cc, seed: 20000 + i, skill: CLASS_SKILL[cc], quick: true });
+  } else if (args.battaglie !== 'no') for (const track of arenas) for (const n of [4, 8, 12]) for (let s = 1; s <= seeds * 2; s++) jobs.push({ kind: 'battaglia', battle: true, track, cc: 100, seed: s * 37 + n, skill: 0.6, n });
+  for (let i = 0; i < Number(args.equilibrio ? 0 : args.vittorie ?? 0); i++) jobs.push({ kind: 'vittorie', track: tracks[i % tracks.length], cc: 150, seed: 5000 + i, skill: Number(args.bravura) || 0.7, same: true });
   const t0 = performance.now(), results = await runAll(jobs, workers), by = (kind) => results.filter((r) => r.kind === kind);
   const order = new Map(jobs.map((j, i) => [`${j.kind}${j.track}${j.cc}${j.mirror}${j.seed}${j.n}`, i]));
   results.sort((a, b) => (order.get(`${a.kind}${a.track}${a.cc}${a.mirror}${a.seed}${a.battle ? a.n : undefined}`) ?? 0) - (order.get(`${b.kind}${b.track}${b.cc}${b.mirror}${b.seed}${b.battle ? b.n : undefined}`) ?? 0));
   if (by('gara').length) { raceTable(by('gara')); itemTable('OGGETTI in gara', by('gara')); }
   if (by('battaglia').length) { battleTable(by('battaglia')); itemTable('OGGETTI in battaglia', by('battaglia')); }
   if (by('vittorie').length) winTable(by('vittorie'));
+  if (by('equilibrio').length) balanceTable(by('equilibrio'));
   if (args.json) writeFileSync(args.json, JSON.stringify(results));
   console.log(`\n${results.length} simulazioni in ${f1((performance.now() - t0) / 1000)} s`);
   console.log(problems.length ? `NON BUONO:\n- ${problems.join('\n- ')}` : 'BUONO: tutte le condizioni sono rispettate.');

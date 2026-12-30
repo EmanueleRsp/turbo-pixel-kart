@@ -80,6 +80,39 @@ const H = {
     });
     m.box(p, 0, -28, 24, 33, 6, 1.6, { b: 0.4 }); m.box(white(), 0, -31.2, 8, 9, 0.8, 3.6);
   } },
+  masso: { n: 12, fps: 9, angles: 1, rest: 0, ppu: 1.9, build(m) {
+    const glyph = mat('#f0b63a', { shiny: 1 });
+    // Un vecchio sigillo di pietra: cerchio e croce d'oro si vedono girare.
+    m.group('roll'); rock(m, '#b89468', 0, 0, 28, 30, 29, 30, { seed: 7, n: 26, tex: (x, y, z) => { const q = Math.hypot(x, z), a = Math.abs(y) > 14; return a && Math.abs(q - 15) < 1.8 ? glyph : a && q < 12 && (Math.abs(x) < 1.8 || Math.abs(z) < 1.8) ? glyph : Math.abs(Math.sin(x * 0.2 + z * 0.11) * 5 + y * 0.4) < 0.5 ? -2 : grain(4, 0.12)(x, y, z); } });
+    m.prims[0].planes = m.prims[0].planes.slice(1); for (const [a, v] of [[0.6, 0.5], [2.5, -0.3], [4.4, 0.2], [5.4, -0.6]]) { const q = Math.sqrt(1 - v * v); m.ball(mat('#7c9a4c'), Math.cos(a) * q * 26, Math.sin(a) * q * 25, 28 + v * 26, 6, 6, 5); }
+    m.group('obj');
+  }, pose: (f) => ({ roll: pose([0, 0, 28], f * 360, 0, 0) }) },
+  medusa: { n: 8, fps: 8, angles: 1, rest: 0, ppu: 2, build(m, f) {
+    const p = Math.sin(f * TAU), b = mat('#f08ad0', { glow: 2, contrast: 0.8 }), l = mat('#ffd8f4', { glow: 3 }), v = mat('#a86ae0', { glow: 2 }), z = 44 + p * 3, w = 21 - p * 2;
+    for (let i = 0; i < 7; i++) { const a = i * TAU / 7, s = Math.sin(f * TAU + i * 1.7) * 4; m.chain(i % 2 ? v : l, [[Math.cos(a) * 12, Math.sin(a) * 8, z - 3, 1.8], [Math.cos(a) * 11 + s, Math.sin(a) * 8, z - 17, 1.5], [Math.cos(a) * 12 - s, Math.sin(a) * 8, z - 31, 0.8]]); }
+    for (const x of [-5, 0, 5]) m.chain(l, [[x, 0, z, 3.4], [x + p * 2, 0, z - 12, 2.8], [x - p * 2, 0, z - 22, 1.6]]);
+    m.ball(b, 0, 0, z, w, w * 0.9, 18, { cut: [[0, 0, -1, 2]], tex: (x, y, q) => ((x - 7) ** 2 + (q - 11) ** 2 < 10 || (x + 9) ** 2 + (q - 8) ** 2 < 7 || (x + 1) ** 2 + (q - 14) ** 2 < 6 ? l : q < 1 ? v : 0) });
+    for (let i = 0; i < 10; i++) { const a = i * TAU / 10; m.ball(v, Math.cos(a) * w * 0.9, Math.sin(a) * w * 0.82, z - 1, 4, 4, 3.2); }
+    m.pair((s) => { m.ball(black(), s * 6, -w * 0.8, z + 5, 2.4, 1.6, 3.4); m.ball(white(), s * 6 - 0.8, -w * 0.8 - 1.5, z + 6.4, 0.9); }); m.ball(mat('#c0408a'), 0, -w * 0.88, z + 1.6, 2, 1, 1.4);
+  } },
+  // Carrello di servizio col lampeggiante: guarda in avanti (y).
+  carrellino: { n: 4, fps: 8, angles: 16, rest: 4, ppu: 1.9, build(m, f) {
+    const y = mat('#ffc22e', { shiny: 1 }), k = mat('#2f2d3b', { shiny: 1 }), o = mat('#e8602c', { shiny: 1 }), on = f < 0.5;
+    m.box(k, 0, 0, 9, 36, 54, 6, { b: 1 }); m.box(y, 0, 0, 15, 40, 58, 8, { b: 1.6, tex: (a, b, c, q) => (q < 2 ? 0 : (((a + b + c) % 14) + 14) % 14 < 7 ? k : 0) });
+    m.pair((s) => { for (const v of [17, -17]) { m.cyl(steel(), s * 16, v, 6.4, 6.4, 4, { axis: 'x' }); m.cyl(k, s * 18.4, v, 6.4, 2.6, 1.4, { axis: 'x' }); } m.box(mat('#fff4b8', { glow: 4 }), s * 12, 29.4, 16, 7, 2, 5, { b: 0.6 }); m.box(mat('#ff4a3a', { glow: 4 }), s * 12, -29.4, 16, 6, 2, 4); });
+    m.box(o, 0, 8, 26, 30, 24, 15, { b: 2.4, tex: (a, b, c, q) => (q > 1 && Math.abs(c) < 4 && Math.floor((a + b + 60) / 3) % 2 ? -2 : 0) }); m.box(mat('#c08a4e'), 0, -15, 26, 26, 20, 14, { b: 1, tex: (a, b, c) => (Math.abs(c) < 0.8 || Math.abs(Math.abs(a) - 9) < 0.8 ? -2 : 0) });
+    m.cyl(k, 0, 8, 39, 1.8, 12); m.cyl(mat(on ? '#ffb02a' : '#a85a1e', { glow: on ? 4 : 0 }), 0, 8, 47, 4.4, 6); m.ball(mat(on ? '#ffe6a0' : '#c06a28', { glow: on ? 4 : 0 }), 0, 8, 50, 4.2, 4.2, 3);
+  } },
+  slitta: { n: 4, fps: 9, angles: 16, rest: 6, ppu: 2, build(m, f) {
+    const w = mat('#b87842'), d = mat('#7c4a2a'), r = mat('#d8403c'), g = mat('#3f8f5a'), q = Math.sin(f * TAU);
+    m.group('jolt', [0, 0, 1 + Math.max(0, q) * 1.6]);
+    m.pair((s) => { m.chain(mat('#d8dce8', { shiny: 2 }), [[s * 13, -26, 2, 1.7], [s * 13, 14, 2, 1.7], [s * 13, 26, 6, 1.7], [s * 13, 30, 14, 1.7], [s * 13, 25, 19, 1.7]]); for (const y of [-18, 0, 14]) m.cyl(d, s * 13, y, 8, 1.6, 12); });
+    m.box(w, 0, -3, 15, 34, 50, 3.6, { b: 0.6, tex: (x) => (Math.abs(((x + 40) % 8.5) - 4) > 3.4 ? -2 : 0) }); m.box(r, 0, -21, 24, 34, 4, 16, { b: 1.4 }); m.box(d, 0, 22, 20, 30, 3, 8, { b: 1 });
+    // Il carico: sacchi, un pacco e una pila di legna.
+    m.ball(mat('#c8a468'), -7, -10, 25, 9, 9, 10, { tex: grain(2.4, 0.14) }); m.ball(r, 8, -9, 24, 9, 9, 9, { tex: (x, y, z) => (Math.abs(x) < 1.6 || Math.abs(y) < 1.6 ? mat('#ffd23a') : 0) }); m.box(g, 0, 8, 23, 24, 14, 13, { b: 1, tex: (x) => (Math.abs(x) < 2 ? mat('#ffe9a8') : 0) });
+    for (const x of [-6, 0, 6]) { m.cyl(d, x, 5, 32, 3, 22, { axis: 'y' }); m.cyl(mat('#f0d8a8'), x, -6.4, 32, 2.2, 1, { axis: 'y' }); }
+    m.group('obj', [0, 0, 0]); for (let i = 0; i < 6; i++) m.ball(mat('#ffffff', { contrast: 0.5 }), (i - 2.5) * 7, -30 - ((i * 7 + f * 12) % 12), 3 + ((i * 5 + f * 9) % 9), 2.6 - (i % 2));
+  } },
   asteroide: { n: 12, fps: 8, angles: 1, rest: 0, ppu: 2, build(m) {
     const seams = mat('#c86aff', { glow: 3 });
     m.group('roll'); rock(m, '#8a7a96', 0, 0, 26, 28, 24, 25, { seed: 5, n: 22, tex: (x, y, z) => { for (const [a, b, c, r] of CRATERS) { const d = Math.hypot(x - a, y - b, z - c); if (d < r) return d > r - 1.8 ? 1 : -2; } return Math.abs(Math.sin(x * 0.21 + z * 0.13) * 6 + y * 0.4) < 0.55 ? seams : 0; } });

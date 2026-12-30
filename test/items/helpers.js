@@ -1,4 +1,5 @@
 // Pista sintetica a stadio e gara minima: provano gli oggetti senza dipendere dalle piste vere né da race.js.
+import { IO } from '../own.js';
 import { CELL, GRID, MODE, NO_INPUT, PHASE, SURF } from '../../shared/constants.js';
 import { Rng } from '../../shared/math.js';
 import { createKart, stepKart } from '../../shared/sim/kart.js';
@@ -64,9 +65,9 @@ export function arena() {
 }
 
 /** Gara minima: stessi campi e stesso ordine di passo del contratto, senza urti tra kart né ostacoli. */
-export function makeRace({ n = 4, track = stadium(), mode = MODE.RACE, seed = 7, cc = 100, items = true, balloons = 5 } = {}) {
+export function makeRace({ n = 4, track = stadium(), mode = MODE.RACE, seed = 7, cc = 100, items = true, power = true, balloons = 5 } = {}) {
   const race = {
-    config: { mode, cc, seed, items, players: [] }, track, rng: new Rng(seed), tick: 0, phase: PHASE.RACING,
+    config: { mode, cc, seed, items, power, players: [] }, track, rng: new Rng(seed), tick: 0, phase: PHASE.RACING,
     karts: [], entities: [], nextEid: 1, events: [], finishOrder: [], inputs: [],
     emit(type, data = {}) {
       const k = race.karts[data.k];
@@ -83,7 +84,7 @@ export function makeRace({ n = 4, track = stadium(), mode = MODE.RACE, seed = 7,
     },
     log: [],
   };
-  for (let i = 0; i < n; i++) race.karts.push(createKart({ name: `p${i}`, char: 'gatto', body: 'classico' }, i, race));
+  for (let i = 0; i < n; i++) race.karts.push(createKart({ name: `p${i}`, char: IO, body: 'classico' }, i, race));
   if (mode === MODE.BATTLE) for (const k of race.karts) k.balloons = balloons;
   initItems(race);
   return race;

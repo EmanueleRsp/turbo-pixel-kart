@@ -9,6 +9,11 @@ export function areasFor(n) {
   if (n === 2) return [{ x: 0, y: 0, w: W, h: HH }, { x: 0, y: HH, w: W, h: HH }];
   return [0, 1, 2, 3].slice(0, n).map((i) => ({ x: (i % 2) * HW, y: (i >> 1) * HH, w: HW, h: HH }));
 }
+/** Lo stesso su più schermi: un giocatore a testa finché bastano, poi i primi schermi ne prendono uno in più. `screen`: 0 è il principale. */
+export function areasOn(n, screens = 1) {
+  const s = Math.max(1, Math.min(n, screens));
+  return Array.from({ length: s }, (_, i) => areasFor(Math.floor(n / s) + (i < n % s ? 1 : 0)).map((a) => ({ ...a, screen: i }))).flat();
+}
 export const SPARE = Object.freeze({ x: HW, y: HH, w: HW, h: HH });
 
 /** Binario scuro con un filo chiaro al centro e, negli incroci, un bullone. */

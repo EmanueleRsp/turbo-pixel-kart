@@ -5,23 +5,24 @@
 // ?s=stato&t=secondi di animazione&p=pista&r=1 (renderer vero). La gara è quella vera, fatta correre dai bot e poi ritoccata.
 import { createHud } from '/ui/hud.js';
 import { createLocalSession } from '/game/local-session.js';
-import { CHARACTERS, KARTS } from '/shared/constants.js';
+import { CHARACTERS, FREE_KARTS } from '/shared/constants.js';
 const q = new URLSearchParams(location.search), s = q.get('s') || 'gara', wait = +(q.get('t') || 0.5), battle = s.startsWith('batt'), trial = s === 'prova';
 const art = await (q.get('finta') ? Promise.reject(new Error('chiesta')) : import('/art/index.js')).then((m) => m.createArt(), async (e) => { console.log('grafica finta:', e.message); return (await import('./fake-art.js')).createFakeArt(); });
 const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d');
-const two = s.startsWith('due') || s === 'quarti', locals = two ? [3, 6] : [4], n = trial ? 1 : battle ? 8 : 12;
+const two = s.startsWith('due') || s.startsWith('quarti'), locals = two ? [3, 6] : [4], n = trial ? 1 : battle ? 8 : 12;
 const me = trial ? [0] : locals;
-const session = createLocalSession({ trackId: q.get('p') || (battle ? 'cortile' : 'prato'), mode: battle ? 'battle' : trial ? 'trial' : 'race', cc: 150, seed: 5, items: true,
-  players: Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'P' + i, char: CHARACTERS[i % 8].id, body: KARTS[i % 6].id, bot: true, skill: 0.4 + (i * 0.37) % 0.6 })) }, me);
+const stateDemo = /preavviso|cambiata/.test(s);
+const session = createLocalSession({ trackId: q.get('p') || (battle ? 'cortile' : 'prato'), mirror: !!q.get('specchio'), mode: battle ? 'battle' : trial ? 'trial' : 'race', cc: 150, seed: 5, items: true,
+  players: Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'P' + i, char: CHARACTERS[i % 8].id, body: FREE_KARTS[i % 6].id, bot: true, skill: 0.4 + (i * 0.37) % 0.6 })) }, me);
 const race = session.race, hud = createHud(art);
 hud.reset(session.track, session);
 if (q.get('touch')) hud.setTouch(true);
 let renderer = null;
-if (q.get('r')) { const { createRenderer } = await import('/render/renderer.js'); renderer = createRenderer(ctx); await renderer.loadTrack(session.track, art); }
+if (q.get('r')) { const { createRenderer } = await import('/render/renderer.js'); renderer = createRenderer(ctx); await renderer.loadTrack(session.track, art, { states: session.states }); }
 const run = (ticks) => { for (let i = 0; i < ticks; i++) { race.step(); hud.handleEvents(race.events, session); draw(1 / 60, false); } };
 const fire = (...ev) => hud.handleEvents(ev, session);
 const W = 480, H = 270;
-const views = s === 'quarti' ? [0, 1, 2, 3].map((i) => ({ kartIdx: [3, 6, 1, 2][i], x: (i % 2) * 240, y: (i >> 1) * 135, w: 240, h: 135 }))
+const views = s.startsWith('quarti') ? [0, 1, 2, 3].map((i) => ({ kartIdx: [3, 6, 1, 2][i], x: (i % 2) * 240, y: (i >> 1) * 135, w: 240, h: 135 }))
   : two ? me.map((k, i) => ({ kartIdx: k, x: 0, y: i * 135, w: W, h: 135 })) : [{ kartIdx: me[0], x: 0, y: 0, w: W, h: H }];
 let tweak = () => {};
 function draw(dt, show = true) {
@@ -35,7 +36,36 @@ function draw(dt, show = true) {
 const k = race.karts[me[0]], k2 = race.karts[me[1] ?? 0];
 if (s === 'conto') { run(+(q.get('tick') || 65)); }
 else if (s === 'via') run(240 + Math.round(wait * 60));
-else {
+else if (q.has('u') || q.has('s0')) {
+  // Una pista in un punto preciso: &stato=1|2|3, &u=<punto della definizione> o &s0=<unità dal traguardo>, &guarda=<unità prima di lì> (300), &davanti=<kart davanti> (3),
+  // &corsa=<secondi di guida da lì> (0,4), &calmo=1, &specchio=1, &luce=notte|tramonto|brace|giorno. Chi guida è un bot: con &corsa arriva davvero al cambio.
+  const { setTrackState } = await import('/shared/sim/track-state.js'), { buildPath } = await import('/shared/track/spline.js'), { stateDef } = await import('/shared/track/states.js'), { TRACK_DEFS } = await import('/shared/track/defs/index.js');
+  const goal = +(q.get('stato') || 2), def = stateDef(TRACK_DEFS[race.config.trackId], goal);
+  run(250); setTrackState(race, goal);
+  const t = race.track, n = t.path.length, at = (q.has('s0') ? +q.get('s0') : buildPath(def.points, def.hw).sOf(+q.get('u'))) - +(q.get('guarda') || 300), ahead = +(q.get('davanti') ?? 3);
+  const others = race.karts.filter((o) => !me.includes(o.idx));
+  const put = (kart, s, d) => {
+    const j = ((Math.round((s / t.length) * n) % n) + n) % n, p = t.path[j], x = p.x - Math.sin(p.ang) * d * p.hw, y = p.y + Math.cos(p.ang) * d * p.hw, v = 260;
+    Object.assign(kart, { x, y, z: 0, ang: p.ang, seg: j, s: p.s, safeS: p.s, onGround: true, vx: Math.cos(p.ang) * v, vy: Math.sin(p.ang) * v, vz: 0, speed: v, respawnT: 0, spinT: 0, drift: 0, items: [], lap: s < 0 ? goal - 1 : goal, cp: Math.floor((p.s / t.length) * 8), lost: false, wrongWay: false });
+    Object.assign(kart.ai, { rail: 0, cut: -1, i: j });
+  };
+  me.forEach((idx, i) => put(race.karts[idx], at - i * 40, i ? -0.3 : 0));
+  others.forEach((o, i) => (i < ahead ? put(o, at + 70 + i * 55, [-0.35, 0.3, 0, -0.5, 0.55][i % 5]) : put(o, at - 700 - i * 60, (i % 3) * 0.4 - 0.4)));
+  race.entities.length = 0;
+  if (renderer) { renderer.setCalm(!!q.get('calmo')); const c = race.track.mood; await renderer.loadTrack(race.track, art, { states: session.states }); if (q.get('luce')) for (const x of session.states) x.mood = q.get('luce'); if (c !== race.track.mood) await renderer.loadTrack(race.track, art, { states: session.states }); }
+  hud.reset(session.track, session);
+  for (let i = 0, m = (q.get('corsa') || 0.4) * 60; i < m; i++) { race.step(); draw(1 / 60, !!renderer); }
+  const o = race.karts[me[0]]; console.log(`stato ${race.trackState}, s ${Math.round(o.s)} su ${Math.round(t.length)}, kart in ${Math.round(o.x)},${Math.round(o.y)}`);
+} else if (stateDemo) {
+  // La pista che cambia: &stato=2|3, &prima=secondi al cambio, &guarda=distanza dal segno a cui mettere il kart seguito.
+  const goal = +(q.get('stato') || 2), before = (q.get('prima') || 5) * 60, warn = s.includes('preavviso'), look = +(q.get('guarda') || 0);
+  while (race.trackState < goal - (warn ? 1 : 0) || (warn && !(race.stateWarn > 0 && race.stateWarn < before))) run(1);
+  if (look) {
+    const t = race.track, m = (warn ? t : session.states[goal - 2]).marks[0], i = t.path.reduce((b, p, j) => (Math.hypot(p.x - m.x, p.y - m.y) < Math.hypot(t.path[b].x - m.x, t.path[b].y - m.y) ? j : b), 0);
+    me.forEach((idx, n) => { const kart = race.karts[idx], j = (i - Math.round((look + n * 60) / 16) + t.path.length) % t.path.length, p = t.path[j]; Object.assign(kart, { x: p.x, y: p.y, ang: p.ang, seg: j, s: p.s, z: 0, onGround: true, vx: Math.cos(p.ang) * 60, vy: Math.sin(p.ang) * 60, respawnT: 0, spinT: 0, drift: 0 }); });
+  }
+  for (let i = 0; i < wait * 60; i++) { if (!look) run(1); else hud.handleEvents(race.events.splice(0), session); draw(1 / 60, !!renderer); }
+} else {
   run(+(q.get('tick') || 1300));
   k.finished ||= false;
   if (s === 'gara' || two) { k.items = [{ id: 'cacciatore3', charges: 3 }, { id: 'stella', charges: 1 }]; k.roulette = [0, 0]; k.coins = 7;
@@ -47,10 +77,13 @@ else {
   if (s === 'inchiostro') { let v = +(q.get('ink') || 300); tweak = () => { k.inkT = --v; }; fire({ type: 'ink', k: k.idx, by: 2 }); }
   if (s === 'dischi') { const r = [-Math.sin(k.ang), Math.cos(k.ang)], f = [Math.cos(k.ang), Math.sin(k.ang)], b = q.get('b');
     race.entities.push({ eid: 9001, type: b ? 'corona' : 'cacciatore', x: k.x - f[0] * 150 + r[0] * 150, y: k.y - f[1] * 150 + r[1] * 150, z: 0, target: k.idx, owner: 3, t: 0 }); tweak = () => fire({ type: b ? 'blueWarning' : 'redWarning', k: k.idx, dist: 210 }); }
+  // Un rivale alle spalle prepara la mossa: &lato=-1|0|1, &calma=1.
+  if (s.endsWith('boss')) { const r = race.karts[(me.at(-1) + 1) % n], side = +(q.get('lato') || 0); hud.setCalm(!!q.get('calma')); tweak = () => { Object.assign(r, { x: k.x - Math.cos(k.ang) * 90 - Math.sin(k.ang) * side * 70, y: k.y - Math.sin(k.ang) * 90 + Math.cos(k.ang) * side * 70, prog: k.prog - 90, duel: { id: 'prova', cueT: 40, foe: k.idx } }); }; }
   if (s === 'arrivo' || s === 'prova') { const r = +(q.get('rank') || 1); k.finished = true; k.lapTimes = [1900, 1840, 1822]; k.finishTick = race.goTick + 5562; k.lap = 3; k.rank = r; if (trial) session.ghost = { total: 5600 }; fire({ type: 'finish', k: k.idx, rank: r }); views[0].mode = 'orbit'; }
   if (s === 'prova' && q.get('via')) { k.finished = false; views[0].mode = 'chase'; hud.reset(session.track, session); session.ghostDelta = -0.42; }
   if (s === 'duearrivo') { k.finished = true; k.lapTimes = [1900, 1840, 1822]; k.finishTick = race.goTick + 5562; k.rank = 1; fire({ type: 'finish', k: k.idx, rank: 1 }); k2.inkT = 200; }
   if (s === 'duerosso') { fire({ type: 'finalLap', k: k.idx }); tweak = () => { k2.wrongWay = true; k.boostT = 9; }; }
+  if (/cassa$/.test(s)) { let v = +(q.get('left') || 150); for (const kart of [k, k2]) { kart.crateN = 4; } tweak = () => { v--; k.crateT = k2.crateT = v; }; fire({ type: 'crateOn', k: k.idx, by: 2 }, { type: 'cloudOn', k: 6, by: k.idx }); if (s === 'gara,cassa') fire({ type: 'finalLap', k: k.idx }); }
   if (s === 'battfuori') { k.balloons = 0; k.out = true; fire({ type: 'eliminated', k: k.idx }); }
   if (s === 'battaglia') { k.balloons = 4; k.score = 3; fire({ type: 'balloonLost', k: k.idx }); }
   if (s === 'quarti') { k.inkT = 200; fire({ type: 'finalLap', k: k2.idx }); }

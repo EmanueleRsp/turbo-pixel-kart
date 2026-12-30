@@ -1,12 +1,16 @@
 // Scelta della corsia: ogni pochi tick il bot confronta alcune corsie parallele alla traiettoria e tiene la meno cara
 // tra ostacoli da evitare, kart, scie, scatole, monete e frecce.
-import { KART_R, MAX_COINS, MODE, PHASE } from '../../constants.js';
+import { KART_R, MAX_COINS, MODE, PHASE, isFast } from '../../constants.js';
 import { angleDiff, clamp } from '../../math.js';
 import { hazardState } from '../../track/index.js';
+import { bareHanded } from '../duel/index.js';
+import { ENTITIES } from '../duel/entities.js';
+import { powerOn } from '../items/power.js';
 import { along, lateral, projectOn } from './course.js';
+import { tooFar } from './fast.js';
 import { pilotOf } from './persona.js';
 
-const OFFS = [-105, -90, -75, -60, -45, -30, -15, 0, 15, 30, 45, 60, 75, 90, 105], N = OFFS.length;
+const OFFS = [-165, -150, -135, -120, -105, -90, -75, -60, -45, -30, -15, 0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165], N = OFFS.length; // da un bordo all'altro anche delle strade più larghe
 const cost = new Float64Array(N);
 const AHEAD = 520, BESIDE = 38;
 
@@ -34,7 +38,8 @@ export function chooseLane(race, k, course) {
   const ai = k.ai, r = course.rails[ai.rail], p = pilotOf(k), v = Math.max(140, k.speed), i0 = ai.i, d0 = lateral(r, i0, k.x, k.y), o0 = clamp(d0 - r.dl[i0], -130, 130);
   const reach = v * 0.62, immune = k.starT > 0 || k.bulletT > 0, small = k.shrinkT > 0;
   // In curva scostarsi dalla traiettoria costa di più.
-  const stiff = 0.0026 + (Math.abs(r.arc[i0]) > 0.5 ? 0.003 : 0);
+  const bends = (i) => Math.abs(r.arc[i]) > 0.5;
+  const stiff = 0.0026 + (bends(i0) || (isFast(race.config.cc) && bends(railIndex(r, i0 + Math.round((v * 0.7) / r.step)))) ? 0.003 : 0);
   for (let c = 0; c < N; c++) cost[c] = stiff * (OFFS[c] - ai.bias) ** 2 + 0.06 * Math.abs(OFFS[c] - ai.want);
 
   // Imbocco della scorciatoia decisa: ci si mette dalla sua parte.
@@ -60,8 +65,8 @@ function weigh2(r, i, d, w) {
 }
 
 function pickups(race, k, r, o0, reach, p) {
-  const ai = k.ai, wantsBox = (!k.items[0] || !k.items[1]) && race.config.items && race.config.mode !== MODE.TRIAL && !k.finished;
-  const coin = (k.coins >= MAX_COINS ? 0 : 3.5) * (0.4 + p.greed), skill = k.skill ?? 0.6;
+  const ai = k.ai, wantsBox = (!k.items[0] || !k.items[1]) && !bareHanded(k) && race.config.items && race.config.mode !== MODE.TRIAL && !k.finished;
+  const coin = (k.coins >= MAX_COINS ? 0 : k.items[0] && k.coins > 5 && powerOn(race.config) ? 6 : 3.5) * (0.4 + p.greed), skill = k.skill ?? 0.6;
   for (const o of r.pickups) {
     const ds = along(r, ai.i, o.i);
     if (ds < 12 || ds > AHEAD) continue;
@@ -69,6 +74,7 @@ function pickups(race, k, r, o0, reach, p) {
     else if (o.kind === 'box') { if (wantsBox && race.boxes[o.id] === 0) weigh(r, ai, o0, reach, o.i, ds, o.d, 14, 16, -(k.items[0] ? 11 : 26) * (0.6 + 0.6 * p.greed)); }
     else if (o.kind === 'coin') { if (coin && race.coinsT[o.id] === 0) weigh(r, ai, o0, reach, o.i, ds, o.d, 12, 14, -coin); }
     else if (o.kind === 'pad') weigh(r, ai, o0, reach, o.i, ds, o.d, o.half - 8, 12, -(12 + 16 * skill));
+    else if (tooFar(race, k, o)) weigh(r, ai, o0, reach, o.i, ds, o.d, o.half + 10, 14, 60);
     else if (o.half < 60) weigh(r, ai, o0, reach, o.i, ds, o.d, o.half - 12, 12, -(4 + 12 * skill));
   }
 }
@@ -96,14 +102,14 @@ function movers(race, r, ai, o0, reach, v, i0) {
   }
 }
 
-const DANGER = { buccia: 90, bomba: 80, disco: 45, fuoco: 40, boomerang: 40, esplosione: 60, moneta: -4 };
+const DANGER = { buccia: 90, bomba: 80, disco: 45, fuoco: 40, boomerang: 40, esplosione: 60, moneta: -4, cassa: 90, ampolla: 85 };
 
 function entities(race, k, r, o0, reach, v) {
   const ai = k.ai, tx = r.ny[ai.i], ty = -r.nx[ai.i]; // verso di marcia
   for (const e of race.entities) {
-    const w = DANGER[e.type];
-    if (!w || e.dead) continue;
-    if (w < 0 && k.coins >= MAX_COINS) continue;
+    const w = DANGER[e.type] ?? ENTITIES[e.type]?.danger;
+    if (!w || e.dead || (ENTITIES[e.type] && e.owner === k.idx)) continue;
+    if (w < 0 && (k.coins >= MAX_COINS || e.owner === k.idx)) continue; // le monete che ha perso lui non le può riprendere
     const dx = e.x - k.x, dy = e.y - k.y, d2 = dx * dx + dy * dy;
     if (d2 > AHEAD * AHEAD || (e.owner === k.idx && e.type === 'boomerang')) continue;
     const ev = e.vx * tx + e.vy * ty, ds0 = dx * tx + dy * ty, closing = v - ev;
@@ -115,7 +121,7 @@ function entities(race, k, r, o0, reach, v) {
     if (ds < -10 || ds > AHEAD) continue;
     const near = Math.hypot(ex - r.x[i], ey - r.y[i]);
     if (near > 190) continue;
-    weigh(r, ai, o0, reach, i, Math.max(20, ds), lateral(r, i, ex, ey), e.type === 'esplosione' ? e.r : e.r + KART_R + 2, 14, w);
+    weigh(r, ai, o0, reach, i, Math.max(20, ds), lateral(r, i, ex, ey), e.type === 'esplosione' ? e.r : e.r + KART_R + 2, 14, e.pow ? w * 1.3 : w);
   }
 }
 
@@ -128,6 +134,9 @@ function karts(race, k, r, o0, reach, v, p, immune, small) {
     const ds = dx * tx + dy * ty, i = railIndex(r, ai.i + Math.round(ds / r.step)), d = lateral(r, i, o.x, o.y);
     const ov = o.vx * tx + o.vy * ty, closing = v - ov, mad = o.starT > 0 || o.bulletT > 0;
     if (mad && !immune) { if (ds > -260 && ds < 200) weigh(r, ai, o0, 90, i, Math.max(30, Math.abs(ds)), d, 40, 24, 60); continue; }
+    // Bolla scudo: chi ce l'ha addosso va incontro agli altri, gli altri si scansano; e si sta alla larga da una cassa che sta per scoppiare.
+    if (!immune && racing && (o.shieldT > 0 && !(k.shieldT > 0) || o.crateN > 0 && o.crateT < 70)) { if (ds > -120 && ds < 130) weigh(r, ai, o0, 80, i, Math.max(30, Math.abs(ds)), d, 34, 20, 40); continue; }
+    if (k.shieldT > 0 && racing && !(o.starT > 0 || o.bulletT > 0)) { if (ds > 0 && ds < 130) weigh(r, ai, o0, reach * 0.6, i, ds, d, 20, 18, -14 * p.aggr); continue; }
     if (immune && racing) { if (ds > 0 && ds < 240) weigh(r, ai, o0, reach * 0.6, i, ds, d, 26, 20, -22); continue; }
     if (small && o.shrinkT === 0) { if (Math.abs(ds) < 120) weigh(r, ai, o0, 60, i, Math.max(20, Math.abs(ds)), d, 26, 18, 50); continue; }
     if (Math.abs(ds) < BESIDE) {

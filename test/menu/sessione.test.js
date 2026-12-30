@@ -1,4 +1,5 @@
 import './loader.mjs';
+import { TERZO, VESTITO, IO, PILOTI } from '../own.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 const { createLocalSession } = await import('../../client/game/local-session.js');
@@ -6,7 +7,7 @@ const { createRecorder, createGhost } = await import('../../client/game/ghost.js
 const { buildDrivers, raceConfig, humanIdxs } = await import('../../client/game/setup.js');
 const { MODE, PHASE, NO_INPUT, COUNTDOWN_TICKS } = await import('../../shared/constants.js');
 
-const picks = [{ char: 'gatto', body: 'classico' }, { char: 'rana', body: 'bolla' }, { char: 'robot', body: 'freccia' }];
+const picks = [{ char: IO, body: 'classico' }, { char: TERZO, body: 'bolla' }, { char: PILOTI[2], body: 'freccia' }];
 const make = (o = {}, opts) => {
   const drivers = buildDrivers({ picks, players: o.players || 1, bots: o.bots ?? 3, seed: 4 });
   const config = raceConfig({ trackId: 'prato', cls: '100', drivers, seed: 4, ...o });
@@ -67,7 +68,7 @@ test('due giocatori: ogni comando va al suo kart', () => {
   assert.ok(d[1] > 60 && d[0] < 30, String(d));
 });
 
-test('in più giocatori la gara aspetta tutti, anche oltre i 45 secondi dal primo arrivo', () => {
+test('in più giocatori la gara aspetta tutti, anche oltre i 30 secondi dal primo arrivo', () => {
   const s = make({ players: 3, bots: 2, laps: 1 }), [a, b, c] = s.localIdxs, { race } = s;
   let t = run(s, 4200);
   const arrive = (i) => { const k = race.karts[i]; k.finished = true; k.finishTick = race.tick; k.lapTimes = [race.tick]; race.finishOrder.push(i); };
@@ -86,7 +87,7 @@ test('prova a tempo: si registra il fantasma, lo si salva e lo si ripropone fede
   }
   assert.equal(rec.race.phase, PHASE.FINISHED, 'la gara di prova deve chiudersi');
   assert.equal(rec.goTick, COUNTDOWN_TICKS);
-  const total = rec.race.karts[0].lapTimes[0], packed = JSON.parse(JSON.stringify(rec.recorder.pack({ char: 'gatto', body: 'classico', total })));
+  const total = rec.race.karts[0].lapTimes[0], packed = JSON.parse(JSON.stringify(rec.recorder.pack({ char: IO, body: 'classico', ...VESTITO, total })));
   assert.ok(packed.data.length < 40000);
   const g = createGhost(packed);
   for (let i = 0; i < path.length; i += 7) if (path[i]) { const p = g.at(i); assert.ok(Math.hypot(p.x - path[i].x, p.y - path[i].y) < 6, `tick ${i}`); }
@@ -96,6 +97,7 @@ test('prova a tempo: si registra il fantasma, lo si salva e lo si ripropone fede
   for (t = 0; t < 14000; t += 1000 / 60) { if (t > 5200) drive(s); s.update(t); }
   assert.ok(s.ghostDelta > 0.5 && s.ghostDelta < 3, String(s.ghostDelta));
   const f = s.frame(); assert.equal(f.karts.length, 2); assert.equal(f.karts[1].isGhost, true); assert.ok(f.karts[1].ghostT > 0);
+  for (const key in VESTITO) assert.equal(f.karts[1][key], VESTITO[key], 'il fantasma conserva l\'aspetto');
   assert.equal(s.race.karts.length, 1); assert.deepEqual(s.race.standings(), [0]);
 });
 
@@ -106,7 +108,7 @@ test('fantasmi rovinati: si ignorano', () => {
 
 test('risultati: vale la classifica della simulazione, congelata alla bandiera', async () => {
   const { collectResults } = await import('../../client/ui/results.js');
-  const kart = (id, lapTimes) => ({ id, name: id, char: 'gatto', body: 'classico', bot: id !== 'g1', finished: lapTimes.length > 0, lapTimes });
+  const kart = (id, lapTimes) => ({ id, name: id, char: IO, body: 'classico', bot: id !== 'g1', finished: lapTimes.length > 0, lapTimes });
   const session = {
     localIdxs: [0], track: { id: 'prato' },
     race: { config: { mode: MODE.RACE }, karts: [kart('g1', [100]), kart('fermo', []), kart('b', [120]), kart('a', [110])], standings: () => [0, 3, 2, 1] },

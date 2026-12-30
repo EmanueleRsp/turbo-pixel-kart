@@ -1,53 +1,85 @@
-// Metropoli Neon: isolati ad angolo retto, incroci col traffico che taglia la strada e viadotti antigravità.
+// Metropoli Neon: isolati ad angolo retto, incroci col traffico, il viadotto sul vuoto, la rotonda della torre e l'autostrada in antigravità.
+// Al secondo giro il cantiere finisce e il vicolo diventa strada; al terzo cede mezza corsia del viadotto.
 import { SURF } from '../../constants.js';
 import { corners } from '../spline.js';
 
-// Rettilinei: dopo l'angolo k (0..9) la strada dritta sta attorno a u = 3.5 + 3k.
+const ALLEY = [{ u: 6.4, d: -0.3 }, [990, 2700], [1010, 2600], [1010, 2480], [995, 2380], { u: 12.5, d: -0.2 }];
+const OPEN_ALLEY = { id: 'vicolo', pts: ALLEY, hw: 44, needsBoost: false, surf: SURF.ROAD };
+const ALLEY_CAR = { kind: 'auto', pts: [[1010, 2380], [1010, 2740]], speed: 110, wait: 70, r: 20 };
+
+// Rettilinei: dopo l'angolo k (0..11) la strada dritta sta attorno a u = 3.5 + 3k.
 export default {
-  hw: 102,
-  points: corners([2170, 3170], [[920, 3170, 230], [920, 2470, 165], [1620, 2470, 165], [1620, 1780, 165], [870, 1780, 180], [870, 930, 250], [2070, 930, 220], [2610, 1730, 260],
-    [3210, 1730, 190], [3210, 3170, 300]]),
+  hw: 128,
+  points: corners([2350, 3560], [[560, 3560, 240], [560, 2880, 165], [1340, 2880, 165], [1340, 2220, 165], [560, 2220, 180], [560, 640, 270], [1980, 640, 230],
+    [1980, 2180, 385, 140], [2760, 2180, 385, 140], [2760, 1250, 200], [3560, 1250, 230], [3560, 3560, 300]]),
   terrain: [
-    { sharp: true, poly: [[0, 0], [2330, 0], [2330, 700], [2010, 1240], [1180, 1240], [1180, 1590], [0, 1590]], surf: SURF.VOID },
-    { sharp: true, poly: [[3000, 1960], [4096, 1960], [4096, 2960], [3000, 2960]], surf: SURF.VOID },
+    { sharp: true, poly: [[0, 0], [1700, 0], [1700, 900], [1000, 900], [1000, 2030], [0, 2030]], surf: SURF.VOID },
+    { sharp: true, poly: [[3250, 1560], [4096, 1560], [4096, 3230], [3250, 3230]], surf: SURF.VOID },
   ],
   streets: [
-    { pts: [[1560, 2910], [1560, 3440]], hw: 66 }, { pts: [[1270, 2250], [1270, 2720]], hw: 62 }, { pts: [[2140, 1590], [2560, 1310]], hw: 62 },
+    { pts: [[1700, 3370], [1700, 3750]], hw: 66 },
   ],
-  zones: [{ from: 14.2, to: 19.2, surf: SURF.ANTIGRAV }, { from: 26.6, to: 28.4, surf: SURF.ANTIGRAV }],
-  jumps: [{ u: 18.75, gap: 90, power: 205, cover: [0.15, 1.1] }],
-  walls: [
-    { side: 'both', off: 14, tex: 'neon', h: 26 },
-  ],
+  zones: [{ from: 14.8, to: 18.6, surf: SURF.ANTIGRAV }, { from: 33, to: 34, surf: SURF.ANTIGRAV }],
+  jumps: [{ u: 33.62, gap: 90, power: 205, cover: [0.1, 1.1] }],
+  // Sui viadotti la sponda è bassa: si vede il vuoto.
+  walls: [{ from: 34, to: 14.9, h: 26 }, { from: 14.9, to: 18.4, h: 13 }, { from: 18.4, to: 33, h: 26 }, { from: 33, to: 34, h: 13 }].map((w) => ({ ...w, side: 'both', off: 14, tex: 'neon' })),
   fence: { tex: 'neon', h: 60 },
-  shortcuts: [{ pts: [{ u: 6.75, d: -0.3 }, [1470, 2290], [1470, 1960], { u: 12.35, d: -0.2 }], hw: 50, needsBoost: true, surf: SURF.OFFROAD }],
-  pads: [{ u: 0.5, d: 0.3 }, { u: 9.5, d: 0 }, { u: 15.4, d: 0.35 }, { u: 18.3, d: -0.4 }, { u: 21.45, ds: 40, d: 0.3 }, { u: 27.35, d: -0.3 }, { u: 27.65, d: 0.3 }],
-  ramps: [{ u: 24.4, d: -0.45, w: 84, power: 185 }, { x: 1470, y: 2240, ang: -Math.PI / 2, w: 84, power: 190 }],
-  via: [{ u: 0.5, d: 0.3 }, { u: 9.5, d: 0 }, { u: 15.4, d: 0.35 }, { u: 18.3, d: -0.4 }, { u: 27.65, d: 0.3 }],
-  boxes: [{ u: 0.72, n: 5 }, { u: 6.35, n: 4 }, { u: 15.6, n: 5 }, { u: 21.6, n: 4 }, { u: 27.5, n: 5 }],
+  shortcuts: [
+    { id: 'vicolo', pts: ALLEY, hw: 50, needsBoost: true, surf: SURF.OFFROAD },
+    { pts: [{ u: 21.7, d: -0.4 }, [2110, 1640], [2230, 1700], [2370, 1712], [2510, 1700], [2630, 1640], { u: 27.5, d: -0.4 }], hw: 50, needsBoost: true, surf: SURF.OFFROAD },
+  ],
+  pads: [{ u: 0.45, d: 0.3 }, { u: 9.5, d: 0 }, { u: 15.25, d: 0.35 }, { u: 18.5, d: -0.4 }, { u: 24.5, d: 0.3 }, { u: 33.2, d: -0.3 }, { u: 33.45, d: 0.45 }, { u: 33.8, d: -0.3 }],
+  ramps: [{ u: 30.5, d: -0.4, w: 105, power: 185 }],
+  via: [{ u: 0.45, d: 0.3 }, { u: 15.25, d: 0.35 }],
+  boxes: [{ u: 0.75, n: 5 }, { u: 6.25, n: 4 }, { u: 15.4, n: 5 }, { u: 21.35, n: 4 }, { u: 30.2, n: 4 }, { u: 33.3, n: 5 }],
   coins: [
-    { u: 3.3, n: 5, d: 0.4 }, { u: 6.3, ds: 90, n: 4, d: 0.4 }, { u: 9.35, n: 4, d: -0.5 }, { u: 12.4, n: 5, d: 0.2, wave: 0.4 }, { u: 18.05, n: 5, step: 80, d: 0, wave: 0.5 },
-    { u: 21.2, n: 5, d: -0.4 }, { u: 18.75, ds: 160, n: 4, d: 0.55 }, { u: 27.2, n: 8, step: 80, d: 0, wave: 0.55 }, { at: [[1470, 2120], [1470, 2060], [1470, 2000]] },
+    { u: 3.3, n: 4, d: 0.4 }, { u: 9.35, n: 4, d: -0.5 }, { u: 12.4, n: 4, d: 0.2, wave: 0.4 }, { u: 18.2, n: 5, step: 80, d: 0, wave: 0.5 },
+    { u: 23, n: 7, d: -0.55 }, { u: 33.62, ds: 160, n: 4, d: 0.55 }, { u: 33.05, n: 6, step: 60, d: 0, wave: 0.55 }, { at: [[1010, 2600], [1010, 2540], [1010, 2480]] },
+  ],
+  letters: [{ u: 0.83, d: -0.55 }, { u: 18.48, d: 0.5 }, { u: 31.38, d: -0.65 }],
+  crates: [
+    { u: 0.41, d: -0.7, s: 2 }, { u: 0.93, d: -0.6, s: 3 }, { u: 3.96, d: -0.4, s: 2 }, { at: [1012, 2523], s: 3 }, { u: 7.59, d: 0.3, s: 2 }, { u: 11.77, d: 0.3, s: 1 },
+    { u: 14.71, d: -0.4, s: 2 }, { u: 16.16, d: -0.65, s: 2 }, { u: 18.75, d: 0.6, s: 1 }, { u: 21.2, d: -0.7, s: 2 }, { at: [2360, 1712], s: 3 }, { u: 22.04, d: 0.2, s: 1 },
+    { u: 25.71, d: 0.15, s: 1 }, { u: 27.94, d: -0.55, s: 2 }, { u: 33.15, d: 0.65, s: 1 }, { u: 33.47, d: 0.15, s: 1 }, { u: 34.44, d: -0.5, s: 3 }, { u: 36.47, d: 0.65, s: 1 },
   ],
   hazards: [
-    { kind: 'auto', pts: [[1530, 2930], [1530, 3420]], wait: 80 }, { kind: 'auto', pts: [[1590, 3420], [1590, 2930]], wait: 110, phase: 0.5 },
-    { kind: 'auto', pts: [[1242, 2270], [1242, 2700]], wait: 100, phase: 0.2 }, { kind: 'auto', pts: [[1298, 2700], [1298, 2270]], wait: 70, phase: 0.6 },
-    { kind: 'auto', pts: [[2160, 1577], [2540, 1323]], wait: 90, phase: 0.35 },
-    { kind: 'auto', lane: { from: 25.2, to: 29.2, d: -0.45 }, speed: 130, wait: 60 }, { kind: 'auto', lane: { from: 25.2, to: 29.2, d: 0.45 }, speed: 115, wait: 60, phase: 0.45 },
-    { kind: 'auto', lane: { from: 1.1, to: 5.6, d: 0.5 }, speed: 120, wait: 80, phase: 0.3 }, { kind: 'auto', lane: { from: 8.6, to: 13.8, d: -0.5 }, speed: 125, wait: 70, phase: 0.1 },
+    { kind: 'auto', pts: [[1670, 3390], [1670, 3730]], wait: 80 }, { kind: 'auto', pts: [[1730, 3730], [1730, 3390]], wait: 110, phase: 0.5 },
+    { kind: 'auto', lane: { from: 33, to: 34, d: -0.45 }, speed: 130, wait: 60 }, { kind: 'auto', lane: { from: 33, to: 34, d: -0.05 }, speed: 115, wait: 60, phase: 0.45 },
+    { kind: 'auto', lane: { from: 1.1, to: 5.6, d: 0.5 }, speed: 120, wait: 80, phase: 0.3 }, { kind: 'auto', lane: { from: 22, to: 27, d: 0.5 }, speed: 125, wait: 70, phase: 0.1 },
+    { kind: 'auto', lane: { from: 9, to: 11.6, d: -0.5 }, speed: 115, wait: 75, phase: 0.6 },
   ],
-  decals: [1, 4, 7, 10, 13, 16, 19, 22, 25, 28].map((u) => ({ kind: 'arrow', u })),
+  decals: [1, 4, 7, 10, 13, 16, 19, 22, 25, 28, 31, 34].map((u) => ({ kind: 'arrow', u })),
   scenery: [
-    ...[0.1, 0.35, 6.2, 21.3, 21.6, 24.5].flatMap((u) => [-1, 1].map((side) => ({ kind: 'lampione', at: { u, side, off: 34 }, scale: 1.2 }))),
-    { kind: 'semaforo', at: { u: 0.4, ds: 70, side: 1, off: 30 }, scale: 1.2 }, { kind: 'semaforo', at: { u: 6.15, ds: -30, side: -1, off: 30 }, scale: 1.2 }, { kind: 'semaforo', at: { u: 21.3, side: 1, off: 30 }, scale: 1.2 },
-    { kind: 'cono', at: { u: 18.75, ds: -70, d: 0.08 }, scale: 0.8 },
-    { kind: 'insegna', at: [2000, 2900], scale: 1.8 }, { kind: 'insegna', at: [2420, 1960], scale: 1.8 }, { kind: 'insegna', at: [1360, 2000], scale: 1.6 },
+    ...[0.1, 0.35, 6.2, 21.3, 21.6, 30.5].flatMap((u) => [-1, 1].map((side) => ({ kind: 'lampione', at: { u, side, off: 34 }, scale: 1.2 }))),
+    { kind: 'palazzo', at: [2370, 1925], scale: 3.4, solid: true, r: 90 },
+    { kind: 'insegna', at: [2180, 2900], scale: 1.8 }, { kind: 'insegna', at: [3100, 1900], scale: 1.8 }, { kind: 'insegna', at: [1700, 1500], scale: 1.6 },
   ],
   signs: { off: 36 },
   scatter: [
-    { kinds: ['palazzo'], n: 70, min: 90, max: 900, solid: true, r: 44, scale: [1.6, 2.8], gap: 170 },
+    { kinds: ['palazzo'], n: 74, min: 90, max: 900, solid: true, r: 44, scale: [1.6, 2.8], gap: 170 },
     { kinds: ['insegna'], n: 24, min: 50, max: 300, scale: [1, 1.6], gap: 130 },
     { kinds: ['lampione', 'cono'], n: 36, min: 36, max: 260, scale: [0.9, 1.2], gap: 90 },
     { kinds: ['palazzo'], n: 26, min: 130, max: 900, on: [SURF.VOID], scale: [2, 3], gap: 200 },
   ],
+  states: {
+    2: {
+      drop: { shortcuts: ['vicolo'] },
+      add: { shortcuts: [OPEN_ALLEY], hazards: [ALLEY_CAR] },
+      detour: { arrows: [{ at: [1090, 2748, 0], dir: -1 }] },
+      marks: [
+        { at: [1010, 2690], r: 120, kind: 'cancello' }, { at: [1010, 2420], r: 120, kind: 'cancello' },
+      ],
+    },
+    3: {
+      drop: { shortcuts: ['vicolo'] },
+      add: {
+        shortcuts: [OPEN_ALLEY], hazards: [ALLEY_CAR],
+        jumps: [{ u: 15.72, gap: 90, power: 205, cover: [-1.1, -0.1] }, { u: 18.15, gap: 90, power: 205, cover: [0.1, 1.1] }],
+      },
+      detour: { arrows: [{ u: 15.69, d: 0.5, side: -1 }, { u: 18.1, d: -0.5, side: 1 }] },
+      marks: [
+        { at: { u: 15.78, d: -0.5 }, r: 120, kind: 'crollo' }, { at: { u: 18.25, d: 0.5 }, r: 120, kind: 'crollo' },
+      ],
+    },
+  },
 };

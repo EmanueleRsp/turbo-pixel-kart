@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Rete cattiva a comando: un proxy TCP davanti al server che ritarda, fa ballare e "perde" i pacchetti.
-// uso: node tools/net-lag-proxy.mjs [--listen 4311] [--target 4242] [--delay 40] [--jitter 15] [--loss 2] [--rto 200]
+// uso: node tools/net-lag-proxy.mjs [--listen 4311] [--target PORT] [--delay 40] [--jitter 15] [--loss 2] [--rto 200]
 //   delay   ms per direzione · jitter  variazione casuale in ms · loss  % di blocchi persi · rto  ms prima della ritrasmissione
 // Il WebSocket viaggia su TCP: un pacchetto perso non sparisce, ferma tutto ciò che segue finché non è ritrasmesso. Qui è uguale.
 import net from 'node:net';
+import { PORT } from '../shared/constants.js';
 
 export function createLagProxy({ target, host = '127.0.0.1', delay = 0, jitter = 0, loss = 0, rto = 200, random = Math.random }) {
   const opts = { delay, jitter, loss, rto };
@@ -47,9 +48,9 @@ export function createLagProxy({ target, host = '127.0.0.1', delay = 0, jitter =
 
 if (process.argv[1]?.endsWith('net-lag-proxy.mjs')) {
   const arg = (name, def) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? def : Number(process.argv[i + 1]); };
-  const p = createLagProxy({ target: arg('target', 4242), delay: arg('delay', 40), jitter: arg('jitter', 15), loss: arg('loss', 2), rto: arg('rto', 200) });
+  const p = createLagProxy({ target: arg('target', PORT), delay: arg('delay', 40), jitter: arg('jitter', 15), loss: arg('loss', 2), rto: arg('rto', 200) });
   p.listen(arg('listen', 4311)).then(
-    (port) => console.log(`http://127.0.0.1:${port} → ${arg('target', 4242)}: ${p.opts.delay} ± ${p.opts.jitter} ms per direzione, ${p.opts.loss}% di perdita`),
+    (port) => console.log(`http://127.0.0.1:${port} → ${arg('target', PORT)}: ${p.opts.delay} ± ${p.opts.jitter} ms per direzione, ${p.opts.loss}% di perdita`),
     (e) => { console.error(e.message); process.exit(1); },
   );
 }

@@ -102,8 +102,9 @@ export function drawGround(target, view, cam, baked, fog, time) {
   }
 }
 
-/** Ellisse a terra: f(pixel) sui soli punti dove c'è terreno. mode: 'dark' scurisce, altrimenti schiarisce verso `color`. */
-export function groundEllipse(target, view, cam, x, y, rx, ry, mode, color = 0, dither = false) {
+/** Ellisse a terra: f(pixel) sui soli punti dove c'è terreno. mode: 'dark' scurisce, altrimenti schiarisce verso `color`.
+ * `hole`: parte interna lasciata vuota, da 0 a 1 (un anello). */
+export function groundEllipse(target, view, cam, x, y, rx, ry, mode, color = 0, dither = false, hole = 0) {
   const cs = Math.cos(cam.ang), sn = Math.sin(cam.ang), dx = x - cam.x, dy = y - cam.y;
   const f = dx * cs + dy * sn, r = -dx * sn + dy * cs;
   if (f < 12) return;
@@ -118,7 +119,9 @@ export function groundEllipse(target, view, cam, x, y, rx, ry, mode, color = 0, 
     if (q * q >= 1) continue;
     const half = (Math.sqrt(1 - q * q) * rx * cam.focal) / dist, mid = view.x + view.w / 2 + (r * cam.focal) / dist, iz = 1 / dist;
     const a = Math.max(x0v, Math.round(mid - half)), b = Math.min(x1v, Math.round(mid + half));
+    const void2 = hole * hole - q * q, gap = void2 > 0 ? half * Math.sqrt(void2 / (1 - q * q)) : 0, g0 = Math.round(mid - gap), g1 = Math.round(mid + gap);
     for (let xx = a, p = yy * stride + a; xx < b; xx++, p++) {
+      if (xx >= g0 && xx < g1) continue;
       if (!solid[p] || depth[p] > iz || (dither && (xx + yy) & 1)) continue;
       const c = px[p];
       px[p] = mode === 'dark'

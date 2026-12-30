@@ -6,13 +6,16 @@ import ghiaccio from './ghiaccio.js';
 import vulcano from './vulcano.js';
 import neon from './neon.js';
 import stelle from './stelle.js';
+import rovine from './rovine.js';
+import laguna from './laguna.js';
+import scalo from './scalo.js';
+import crinale from './crinale.js';
 import cortile from './cortile.js';
 import cratere from './cratere.js';
-import { stretch } from './stretch.js';
+import darsena from './darsena.js';
+import scuola from './scuola.js';
 
-// Le definizioni sono disegnate in scala 1; qui si allungano quelle che a 150cc davano giri sotto i 25 secondi.
-const SCALE = { prato: 1.3, spiaggia: 1.18, fabbrica: 1.19, bosco: 1.08, ghiaccio: 1.16, vulcano: 1.06, neon: 1.115, stelle: 1 };
-const scaled = (defs) => Object.fromEntries(Object.entries(defs).map(([id, d]) => [id, stretch(d, SCALE[id])]));
-
-export const TRACK_DEFS = Object.freeze(scaled({ prato, spiaggia, fabbrica, bosco, ghiaccio, vulcano, neon, stelle }));
-export const ARENA_DEFS = Object.freeze({ cortile, cratere });
+export const TRACK_DEFS = Object.freeze({ prato, spiaggia, fabbrica, bosco, ghiaccio, vulcano, neon, stelle, rovine, laguna, scalo, crinale });
+export const ARENA_DEFS = Object.freeze({ cortile, cratere, darsena });
+/** Piste che nessun menu elenca, con nome e tema loro: getTrack le conosce, TRACKS no. */
+export const SPARE_DEFS = Object.freeze({ scuola });

@@ -1,4 +1,6 @@
+import { ALTRO, IO, PRIMO, VESTITO, nomeDi } from '../own.js';
 import test from 'node:test';
+import { cleanLook } from '../../shared/look.js';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
@@ -12,6 +14,8 @@ import { createGameServer, trustedHost } from '../../server/app.js';
 import { Match } from '../../server/match.js';
 import { findAddresses, firewallHint, lanSubnet } from '../../server/addresses.js';
 import { STAGE, CLOSE, cleanName, mergeSettings, DEFAULT_SETTINGS, PROTOCOL, encodeInputs, decodeInputs } from '../../shared/net/protocol.js';
+import { makeBots } from '../../shared/net/roster.js';
+import { CHARACTERS } from '../../shared/constants.js';
 import { createTestClient, stopAll } from './client.js';
 import { sleep, until } from './helpers.js';
 
@@ -37,6 +41,7 @@ test('file statici: tipi, ETag, e niente fuori da client/ e shared/', async (t) 
   const { port } = await start(t, { root: dir });
   const home = await get(port, '/?x=1');
   assert.equal(home.code, 200); assert.match(home.headers['content-type'], /text\/html/); assert.equal(home.headers['cache-control'], 'no-cache');
+  assert.equal(home.headers['x-frame-options'], 'SAMEORIGIN', 'mai nella cornice di un altro sito');
   assert.equal((await get(port, '/', { 'if-none-match': home.headers.etag })).code, 304);
   await writeFile(join(dir, 'client/index.html'), 'nuovo');
   const again = await get(port, '/', { 'if-none-match': home.headers.etag });
@@ -54,7 +59,7 @@ test('indirizzi: reti virtuali ignorate, Tailscale a parte', () => {
   const r = findAddresses({ lo: a('127.0.0.1', true), docker0: a('172.17.0.1'), 'br-1f4': a('172.20.0.1'), veth1: a('172.21.0.1'), eno1: a('172.16.8.20'), wlp9: a('192.168.1.5'),
     tailscale0: a('100.121.1.2'), 'vEthernet (WSL)': a('172.30.0.1'), 'Wi-Fi': a('10.0.0.4'), eth9: a('169.254.3.3') });
   assert.deepEqual(r, { lan: ['172.16.8.20', '192.168.1.5', '10.0.0.4'], tailscale: ['100.121.1.2'] });
-  assert.match(firewallHint(4242, 'linux', (p) => (p === '/etc/ufw/ufw.conf' ? 'ENABLED=yes\n' : ''), '192.168.1.0/24'), /ufw allow from 192\.168\.1\.0\/24 to any port 4242 proto tcp/);
+  assert.match(firewallHint(4242, 'linux', (p) => (p === '/etc/ufw/ufw.conf' ? 'ENABLED=yes\n' : ''), '192.168.1.0/24'), /ufw allow from 192\.168\.1\.0\/24 to any port 4242 proto tcp && sudo ufw allow from 192\.168\.1\.0\/24 to any port 42425 proto udp/);
   assert.equal(lanSubnet({ eth0: [{ family: 'IPv4', address: '172.16.8.20', netmask: '255.255.254.0', internal: false }] }), '172.16.8.0/23');
   assert.equal(lanSubnet({}), null);
   assert.deepEqual(findAddresses({ wlan0: a('100.70.1.2') }), { lan: ['100.70.1.2'], tailscale: [] }, 'fascia 100.64 su una scheda vera');
@@ -66,8 +71,18 @@ test('convalida: nomi, impostazioni, comandi', () => {
   const s = mergeSettings(DEFAULT_SETTINGS, { mode: 'coppa', cc: 9999, fill: 1e9, track: '__proto__', items: 'si', skill: 'difficile', extra: 1 });
   assert.deepEqual(s, { ...DEFAULT_SETTINGS, mode: 'coppa', skill: 'difficile' });
   assert.deepEqual(mergeSettings(DEFAULT_SETTINGS, null), DEFAULT_SETTINGS);
+  assert.equal(DEFAULT_SETTINGS.power, true); assert.equal(mergeSettings(DEFAULT_SETTINGS, { power: false }).power, false); assert.equal(mergeSettings(DEFAULT_SETTINGS, { power: 'no' }).power, true);
   assert.deepEqual(decodeInputs(encodeInputs(700, [[5, -127], [73, 64]])).inputs.map((i) => [i.accel, i.drift, i.item, i.aim, Math.round(i.steer * 127)]), [[true, true, false, 0, -127], [true, false, true, -1, 64]]);
   assert.equal(decodeInputs(new Uint8Array([1, 5, 200])), null); assert.equal(decodeInputs(new Uint8Array([1])), null);
+});
+
+test('bot di riempimento: nomi tutti diversi e piloti diversi finché ce ne sono, e in coppa restano gli stessi', () => {
+  for (let seed = 1; seed < 60; seed++) for (const n of [1, 5, 11]) {
+    const humans = Array.from({ length: n }, (_, i) => ({ id: `u${i}`, name: i ? `U${i}` : nomeDi(IO), char: CHARACTERS[i % CHARACTERS.length].id })), bots = makeBots({ humans, fill: 12, skill: 'normale', seed }), all = [...humans, ...bots];
+    assert.equal(all.length, 12);
+    for (const f of ['id', 'name', 'char']) assert.equal(new Set(all.map((p) => p[f])).size, f === 'char' ? Math.min(12, CHARACTERS.length) : 12, f);
+    assert.deepEqual(makeBots({ humans, fill: 12, skill: 'normale', seed: seed + 1, keep: bots }), bots);
+  }
 });
 
 test('stanza: ospite, impostazioni, pronti, espulsione, passaggio dell\'ospite', async (t) => {
@@ -89,10 +104,19 @@ test('stanza: ospite, impostazioni, pronti, espulsione, passaggio dell\'ospite',
   assert.equal(room.stage, STAGE.LOBBY); assert.ok(!a.notices.some((n) => n.t === 'notice'));
   a.send({ t: 'kick', id: c.conn.me });
   await until(() => c.conn.status === 'chiuso');
-  assert.match(c.conn.error, /ospite/); assert.equal(c.token, null);
+  assert.match(c.conn.error, /espuls/); assert.equal(c.token, null);
   a.conn.close();
   await until(() => b.room.host === b.conn.me && b.room.members.length === 1);
   b.stop();
+});
+
+test('stanza: gli oggetti potenziati si spengono da lì, in gara e in battaglia', async (t) => {
+  const { port, room } = await start(t), [a] = await join2(port, 'Anna');
+  for (const [s, power] of [[{}, true], [{ power: false }, false], [{ power: false, mode: 'battaglia' }, false], [{ power: true, mode: 'battaglia' }, true]]) {
+    a.send({ t: 'settings', s }); a.send({ t: 'start' });
+    await until(() => room.match, 6000, 'gara'); assert.equal(room.match.race.config.power, power, JSON.stringify(s));
+    a.send({ t: 'stop' }); await until(() => room.stage === STAGE.LOBBY);
+  }
 });
 
 test('rientro in lobby col gettone: stesso posto; due schede con lo stesso gettone: resta la seconda', async (t) => {
@@ -121,12 +145,12 @@ test('gara intera: si carica, si corre, uno cade e rientra, uno arriva tardi e g
   await until(() => a.session.race.phase === 'racing', 7000, 'verde');
   const seat = b.session.localIdxs[0], kart = room.match.race.karts[seat];
   await until(() => kart.speed > 100, 4000, 'Bruno accelera');
-  // Cade la rete: subito un bot, poi rientra da solo col gettone e riprende il volante.
+  // Cade la rete: il kart resta suo e fermo in pista, poi rientra da solo col gettone e riparte.
   const bs = b.session, sock = [...room.members.values()].find((m) => m.name === 'Bruno').conn.ws;
   sock.terminate();
-  await until(() => kart.bot === true, 2000, 'bot al volante');
-  assert.match(bs.notice, /rientrare/);
-  await until(() => b.conn.status === 'dentro' && kart.bot === false && bs.driving, 5000, 'Bruno di nuovo alla guida');
+  await until(() => kart.gone && kart.awayT > 0, 2000, 'risulta scollegato'); assert.equal(kart.bot, false);
+  await until(() => /rientrare/.test(bs.notice || ''), 2000, 'avviso a chi è caduto');
+  await until(() => b.conn.status === 'dentro' && !kart.gone && !kart.awayT && bs.driving, 5000, 'Bruno di nuovo alla guida');
   assert.equal(b.session, bs);
   const late = await createTestClient(port, { name: 'Tardi' }).join();
   assert.equal(late.room.stage, STAGE.RACE); assert.equal(late.starts, 0);
@@ -145,9 +169,10 @@ test('gara intera: si carica, si corre, uno cade e rientra, uno arriva tardi e g
   for (const c of [a, b, late]) c.stop();
 });
 
+const VESTE = { ...VESTITO, paint: 'oro', livery: 'fiamme', charm: 'dado', horn: 'nave', party: 'petali', rarity: 4, shiny: true };
 test('coppa: quattro gare, punti cumulati, griglia dalla classifica, poi lobby', async (t) => {
   const { port, room } = await start(t, { times: { after: 50, results: 60000 } });
-  const [a, b] = await join2(port, 'Anna', 'Bruno');
+  const [a] = await join2(port, 'Anna'), b = await createTestClient(port, { name: 'Bruno', char: ALTRO, look: VESTE }).join();
   a.send({ t: 'settings', s: { mode: 'coppa', cup: 'saetta', fill: 4 } });
   await until(() => a.room.settings.mode === 'coppa');
   a.send({ t: 'start', force: true });
@@ -165,6 +190,9 @@ test('coppa: quattro gare, punti cumulati, griglia dalla classifica, poi lobby',
     race.finishOrder = order;
     await until(() => room.stage === STAGE.RESULTS, 4000, 'risultati');
     assert.equal(room.cup.round, r + 1);
+    // Il vestito di Bruno, tutto, arriva ad Anna nella stanza, in pista e in classifica.
+    await until(() => a.room.cup?.round === r + 1);
+    for (const x of [a.room.members[1], a.session.race.karts.find((k) => k.name === 'Bruno'), a.room.cup.table[0], a.room.results.rows[0]]) assert.deepEqual([x.char, cleanLook(x)], [ALTRO, cleanLook(VESTE)]);
     assert.deepEqual(room.cup.table.slice(0, 2).map((x) => [x.name, x.points]), [['Bruno', 15 * (r + 1)], ['Anna', 12 * (r + 1)]]);
     a.send({ t: 'next' });
     await until(() => room.stage !== STAGE.RESULTS || r === 3);
@@ -224,10 +252,10 @@ test('messaggi malformati, giganti, a raffica: il server resta in piedi e gli al
   const closed = (w) => new Promise((ok) => w.on('close', ok));
   const junk = await open(), end = closed(junk);
   for (const m of ['', '{', '[]', 'null', '{"t":1}', '{"t":"__proto__"}', '{"t":"start"}', Buffer.from([1, 2, 3]), Buffer.alloc(0), Buffer.from([99]), '"x"']) junk.send(m);
-  junk.send(JSON.stringify({ t: 'hello', v: PROTOCOL, name: { a: 1 }, char: ['x'], body: '../../', token: { length: 9 } }));
+  junk.send(JSON.stringify({ t: 'hello', v: PROTOCOL, name: { a: 1 }, char: ['x'], body: '../../', look: { hat: { id: 'crown' }, eyes: '__proto__', rarity: 9, shiny: 'sì', altro: 1 }, token: { length: 9 } }));
   await until(() => room.members.size === 2);
   const m = [...room.members.values()].at(-1);
-  assert.match(m.name, /^Pilota/); assert.equal(m.char, 'gatto');
+  assert.match(m.name, /^Giocatore \d/); assert.equal(m.char, PRIMO); assert.deepEqual(m.look, cleanLook());
   for (const x of [{ t: 'kick', id: '__proto__' }, { t: 'settings', s: { __proto__: { cc: 1 } } }, { t: 'profile', name: 'a'.repeat(900) }, { t: 'loaded', race: NaN }, { t: 'ready', v: 'si' }]) junk.send(JSON.stringify(x));
   for (let i = 0; i < 40; i++) junk.send('spazzatura');
   assert.equal(await end, CLOSE.ABUSE);
@@ -253,7 +281,7 @@ test('stanza piena: oltre dodici si guarda, oltre il limite si resta fuori', asy
   const extra = createTestClient(port, { name: 'Extra' });
   extra.conn.open();
   await until(() => extra.conn.status === 'chiuso');
-  assert.match(extra.conn.error, /piena/);
+  assert.match(extra.conn.error, /completo/);
   // Chi è caduto senza salutare non tiene fuori chi arriva.
   room.members.get(all[5].conn.me).conn.ws.terminate();
   await until(() => all[5].conn.status === 'rientro', 3000, 'caduto'); all[5].stop();

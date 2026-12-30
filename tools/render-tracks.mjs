@@ -1,11 +1,15 @@
 // Disegna dall'alto ogni pista in un PNG, per controllarla a occhio.
-// uso: node tools/render-tracks.mjs [id ...] [--out=cartella] [--mirror] [--crop=x,y,lato] [--clean] [--u]
-// --crop ingrandisce un riquadro del mondo; --clean toglie traiettoria e segni; --u numera i punti di controllo.
+// uso: node tools/render-tracks.mjs [id ...] [--out=cartella] [--mirror] [--stato=1|2|3] [--crop=x,y,lato] [--clean] [--u] [--prove [--numeri]]
+// --stato sceglie il giro: i cerchi gialli sono i segni di ciò che cambierà passando al prossimo.
+// --crop ingrandisce un riquadro del mondo; --clean toglie traiettoria e segni; --u numera i punti di controllo; --prove mostra lettere, casse e cristalli;
+// nelle arene i cristalli in aria hanno un anello e la linea dalla rampa, le TNT sono quadrati verdi, le instabili stelle rosse, le scatole tonde arancio (turbo) o scure (bomba).
 import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { ARENAS, CELL, GRID, SURF, TRACKS, WORLD } from '../shared/constants.js';
 import { getTrack, hazardState } from '../shared/track/index.js';
+import { rampTo } from '../shared/track/arena.js';
 import { TRACK_DEFS } from '../shared/track/defs/index.js';
+import { LAND_DEFS } from '../shared/track/defs/lands.js';
 
 const args = process.argv.slice(2), opt = Object.fromEntries(args.filter((a) => a.startsWith('--')).map((a) => { const [k, v] = a.slice(2).split('='); return [k, v ?? true]; }));
 const ids = args.filter((a) => !a.startsWith('--')), outDir = opt.out || new URL('../.shots/track/', import.meta.url).pathname;
@@ -31,11 +35,13 @@ const THEME = {
   fabbrica: { off: '#5a5550', road: '#8b8f96', water: '#3c3', wall: '#e0b030' }, bosco: { off: '#33472f', road: '#7d6242', water: '#254a66', wall: '#1c140e' },
   ghiaccio: { off: '#dfeaf4', road: '#a9b9cb', water: '#2f7fb8', wall: '#6fb4e8' }, vulcano: { off: '#4d3a36', road: '#8a7268', water: '#ff6a1a', wall: '#20140f' },
   neon: { off: '#2c2f4a', road: '#565b7a', water: '#0af', wall: '#ff3fb4' }, stelle: { off: '#3b2f6b', road: '#7f6fd8', water: '#0af', wall: '#4df0ff' },
+  rovine: { off: '#8a7a4a', road: '#d8bc8c', water: '#0af', wall: '#7a5a3a' }, laguna: { off: '#d8c48c', road: '#a8a09c', water: '#1f7f9c', wall: '#7a4a2a' },
+  scalo: { off: '#5a6266', road: '#8f8a86', water: '#0af', wall: '#ff8a2a' }, crinale: { off: '#7f9a5a', road: '#c8bca8', water: '#2f7fb8', wall: '#6a4a34' },
 };
 const FIX = { [SURF.VOID]: '#0a0a12', [SURF.BOOST]: '#ff9d00', [SURF.RAMP]: '#ff4fd8', [SURF.GLIDE]: '#30e8ff', [SURF.ICE]: '#a4e4ff', [SURF.ANTIGRAV]: '#7a4dff', [SURF.MUD]: '#8c6a4a', [SURF.SHALLOW]: '#66c6d8' };
 
 function render(id) {
-  const t = getTrack(id, { mirror: !!opt.mirror }), pal = THEME[t.theme], rgb = new Uint8Array(OUT * OUT * 3);
+  const t = getTrack(id, { mirror: !!opt.mirror, state: Number(opt.stato) || 1 }), pal = THEME[t.theme], rgb = new Uint8Array(OUT * OUT * 3);
   const [cx, cy, side] = opt.crop ? opt.crop.split(',').map(Number) : [0, 0, WORLD], k = OUT / side;
   const col = {};
   for (const [s, c] of Object.entries({ ...FIX, [SURF.OFFROAD]: pal.off, [SURF.ROAD]: pal.road, [SURF.WATER]: pal.water, [SURF.WALL]: pal.wall })) col[s] = hex(c);
@@ -45,6 +51,8 @@ function render(id) {
     const gx = Math.floor((cx + (x + 0.5) / k) / CELL), gy = Math.floor((cy + (y + 0.5) / k) / CELL), g = gy * GRID + gx;
     if (gx < 0 || gy < 0 || gx >= GRID || gy >= GRID) continue;
     let c = col[t.surf[g]];
+    const zone = t.land && t.region[g] && THEME[t.regions[t.region[g] - 1].theme];
+    if (zone && (t.surf[g] === SURF.OFFROAD || t.surf[g] === SURF.ROAD)) c = hex(t.surf[g] === SURF.ROAD ? zone.road : zone.off);
     if (!t.arena && t.edge[g] && t.edge[g] < 8 && t.surf[g] !== SURF.WALL) c = c.map((v) => Math.min(255, v + 46));
     px(x, y, c);
   }
@@ -57,15 +65,34 @@ function render(id) {
     for (const c of t.shortcuts) c.pts.forEach((p, i) => i && seg(c.pts[i - 1], p, [255, 0, 255]));
     t.nodes.forEach((n) => n.links.forEach((l) => seg([n.x, n.y], [t.nodes[l].x, t.nodes[l].y], [90, 160, 90])));
   }
-  for (const b of t.boxes) disc(b.x, b.y, 14, [80, 220, 255]);
-  for (const c of t.coins) disc(c.x, c.y, 8, [255, 220, 0]);
+  for (const { ang, dir, panels } of t.detour?.arrows ?? []) {   // cartelli col verso in cui mandano
+    for (const [x, y] of panels) { const a = ang + (dir * Math.PI) / 2; disc(x, y, 14, [0, 60, 20]); disc(x, y, 14, [40, 255, 90], true); seg([x, y], [x + Math.cos(a) * 60, y + Math.sin(a) * 60], [40, 255, 90]); }
+  }
+  for (const h of t.detour?.holes ?? []) for (const e of h.edges) for (const [x, y] of e) disc(x, y, 6, [255, 40, 40]);
+  for (const m of t.marks) disc(m.x, m.y, m.r, [255, 230, 40], true);
+  for (const b of t.boxes) if (!b.off) disc(b.x, b.y, 14, [80, 220, 255]);
+  for (const c of t.coins) if (!c.off) disc(c.x, c.y, 8, [255, 220, 0]);
+  if (opt.prove) { // casse coi loro secondi, lettere del gettone (viola, numerate) e cristalli
+    for (const c of t.crates) { disc(c.x, c.y, 20, [150, 80, 20]); digits(c.s, ...S(c.x - 12, c.y - 16), px); }
+    t.letters.forEach((l, i) => { disc(l.x, l.y, 26, [190, 60, 255]); digits(i + 1, ...S(l.x - 12, l.y - 16), px); });
+    if (t.arena) for (const b of t.boxes) disc(b.x, b.y, 14, col[SURF.ROAD]);   // in questa prova le scatole della battaglia non ci sono
+    t.crystals.forEach((c, i) => {
+      if (c.z) { const r = rampTo(t, c); disc(c.x, c.y, 29, [255, 255, 255], true); if (r) seg([r.x, r.y], [c.x, c.y], [255, 255, 255]); }
+      disc(c.x, c.y, 16, [190, 60, 255]); if (opt.crop || opt.numeri) digits(i, ...S(c.x + 14, c.y - 18), px);
+    });
+    for (const c of t.tnt ?? []) { disc(c.x, c.y, 25, [20, 110, 100], true); for (let q = -11; q <= 11; q += 1 / k) seg([c.x - 11, c.y + q], [c.x + 11, c.y + q], [30, 200, 180]); }
+    for (const c of t.unstable ?? []) { disc(c.x, c.y, 26, [160, 20, 40], true); for (let q = 0; q < 8; q++) seg([c.x, c.y], [c.x + Math.cos(q * Math.PI / 4) * 16, c.y + Math.sin(q * Math.PI / 4) * 16], [255, 40, 60]); disc(c.x, c.y, 9, [255, 40, 60]); }
+    for (const g of t.gifts ?? []) { disc(g.x, g.y, 18, [255, 255, 255]); disc(g.x, g.y, 14, g.item === 'bomba' ? [40, 40, 60] : [255, 120, 20]); }
+  }
   for (const p of [...t.pads, ...t.ramps]) seg([p.x - Math.cos(p.ang) * p.l / 2, p.y - Math.sin(p.ang) * p.l / 2], [p.x + Math.cos(p.ang) * p.l, p.y + Math.sin(p.ang) * p.l], [255, 255, 255]);
   for (const s of t.starts) { disc(s.x, s.y, 14, [255, 255, 255], true); seg([s.x, s.y], [s.x + Math.cos(s.ang) * 24, s.y + Math.sin(s.ang) * 24], [255, 255, 255]); }
   for (const h of t.hazards) for (let i = 0; i < 24; i++) { const st = hazardState(h, (h.period * i) / 24); if (st.active) disc(st.x, st.y, i ? 4 : h.r, [255, 40, 40], !i); }
   if (!t.arena) { const f = t.finish; seg([f.x - Math.sin(f.ang) * f.hw, f.y + Math.cos(f.ang) * f.hw], [f.x + Math.sin(f.ang) * f.hw, f.y - Math.cos(f.ang) * f.hw], [255, 255, 255]); }
   if (opt.u && TRACK_DEFS[id]) TRACK_DEFS[id].points.forEach(([x, y], i) => { disc(x, y, 10, [255, 255, 255]); digits(i, ...S(x + 16, y - 10), px); });
+  for (const g of t.gates ?? []) { disc(g.x, g.y, g.r, [255, 255, 255], true); disc(g.x, g.y, 14, g.to ? [80, 160, 255] : [255, 60, 200]); seg([g.x, g.y], [g.x + Math.cos(g.ang) * g.r, g.y + Math.sin(g.ang) * g.r], [255, 255, 255]); }
+  for (const o of t.toys ?? []) disc(o.x, o.y, o.r, [255, 255, 255]);
   mkdirSync(outDir, { recursive: true });
-  const file = `${outDir}/${id}${opt.mirror ? '-specchio' : ''}${opt.crop ? '-zoom' : ''}.png`;
+  const file = `${outDir}/${id}${opt.mirror ? '-specchio' : ''}${opt.stato ? `-${opt.stato}` : ''}${opt.crop ? '-zoom' : ''}.png`;
   writeFileSync(file, encodePng(OUT, OUT, rgb));
   console.log(`${file}  lunghezza ${Math.round(t.length)}  scatole ${t.boxes.length}  monete ${t.coins.length}  pareti ${t.walls.length}  scenario ${t.scenery.length}  ostacoli ${t.hazards.length}  nodi ${t.nodes.length}`);
 }
@@ -75,4 +102,4 @@ function digits(n, x, y, px) {
   [...String(n)].forEach((ch, i) => GLYPH[ch].forEach((row, r) => { for (let b = 0; b < 3; b++) if (row & (4 >> b)) for (let a = 0; a < 4; a++) px(x + i * 8 + b * 2 + (a & 1), y + r * 2 + (a >> 1), [255, 255, 255]); }));
 }
 
-if (process.argv[1]?.endsWith("render-tracks.mjs")) for (const id of ids.length ? ids : [...TRACKS, ...ARENAS].map((t) => t.id)) render(id);
+if (process.argv[1]?.endsWith("render-tracks.mjs")) for (const id of ids.length ? ids : [...[...TRACKS, ...ARENAS].map((t) => t.id), ...Object.keys(LAND_DEFS)]) render(id);

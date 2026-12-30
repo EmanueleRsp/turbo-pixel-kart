@@ -1,26 +1,33 @@
 // Una gara sul server: comandi per tick, passo della simulazione, istantanee a 30 Hz.
-import { PHASE, NO_INPUT, TICK } from '../shared/constants.js';
+import { MODE, PHASE, NO_INPUT, TICK } from '../shared/constants.js';
 import { SnapshotEncoder, OwnEncoder } from '../shared/net/codec.js';
 import { encodeFrame } from '../shared/net/protocol.js';
+import { createTally } from '../shared/progress/tally.js';
+import { arrivalOrder, stillOut } from '../shared/sim/arrival.js';
+import { GONE_TICKS, IDLE_TICKS, retire } from '../shared/sim/retire.js';
 
 const RING = 128;                 // comandi conservati per giocatore, in tick
 const MAX_AHEAD = 90;             // oltre questo anticipo un comando è rifiutato
 const HOLD = 20;                  // per quanti tick si ripete l'ultimo comando noto se ne manca uno
-const ABSENT = 3 * TICK;          // silenzio dopo il quale guida un bot
+const ABSENT = 3 * TICK;          // silenzio dopo il quale chi guida risulta scollegato
+const STILL = 80;                 // spostamento oltre il quale un kart non è fermo
 const SNAP_EVERY = 2;             // tick tra un'istantanea e l'altra
 const BACKLOG = 96 * 1024;        // byte in coda oltre i quali a quel client si saltano istantanee
 const MAX_PENDING_EVENTS = 200;
 
 export class Match {
   /** `sim`: {createRace}. `seats`: indici dei kart guidati da persone. */
-  constructor({ sim, config, seats }) {
+  constructor({ sim, config, seats, gone = GONE_TICKS, idle = IDLE_TICKS }) {
+    this.gone = gone; this.idle = idle;
     this.race = sim.createRace(config);
+    this.tally = createTally(this.race);
     this.enc = new SnapshotEncoder();
     this.events = [];
     this.seats = new Map(seats.map((idx) => [idx, {
       ticks: new Int32Array(RING).fill(-1), inputs: new Array(RING).fill(NO_INPUT),
-      latest: -1, used: -1, silent: 0, late: null, margin: 0, minMargin: Infinity, away: false,
+      latest: -1, used: -1, silent: 0, late: null, margin: 0, minMargin: Infinity, still: 0, x: NaN, y: NaN,
     }]));
+    this.leaving = new Set();   // chi va ritirato al prossimo passo
     this.viewers = new Map(); // conn → {idx, own, key, pending}
     this.bytes = 0;
   }
@@ -38,17 +45,25 @@ export class Match {
       if (tick <= now && tick > s.used && inputs[i].item) s.late = inputs[i];
     }
     if (lastTick > s.latest) { s.latest = lastTick; s.silent = 0; }
-    if (s.away) this.setAway(idx, false);
   }
 
-  /** Affida il kart a un bot, o lo restituisce. */
-  setAway(idx, away) {
-    const s = this.seats.get(idx), kart = this.race.karts[idx];
-    if (!s || !kart || s.away === away) return;
-    s.away = away;
-    s.silent = 0;
-    // Dopo l'arrivo guida comunque il computer: non c'è niente da restituire.
-    if (away || !kart.finished) this.race.setBot(idx, away);
+  /** Il collegamento è caduto: lo si sa subito, senza aspettare il silenzio. */
+  lost(idx) { const s = this.seats.get(idx); if (s) s.silent = Math.max(s.silent, ABSENT); }
+
+  /** Chi se ne va di proposito, o è stato tolto, è fuori subito. */
+  retire(idx) { if (this.seats.has(idx)) this.leaving.add(idx); }
+
+  /** Chi non manda più comandi resta in pista e si ferma; se non torna in tempo è ritirato. Lo è anche chi è collegato ma non si muove più. */
+  watch(idx, s) {
+    const { race } = this, k = race.karts[idx];
+    if (race.phase !== PHASE.RACING || k.finished || k.out) { k.awayT = 0; return; }
+    k.gone = ++s.silent > ABSENT;
+    // In battaglia ci si può appostare, e il tempo della prova finisce comunque.
+    if (race.config.mode === MODE.RACE && Math.hypot(k.x - s.x, k.y - s.y) < STILL) s.still++;
+    else { s.still = 0; s.x = k.x; s.y = k.y; }
+    const left = Math.min(k.gone ? ABSENT + this.gone - s.silent : Infinity, s.still * 2 > this.idle ? this.idle - s.still : Infinity);
+    k.awayT = left === Infinity ? 0 : Math.max(1, left);
+    if (left <= 0) this.leaving.add(idx);
   }
 
   pickInput(s, tick) {
@@ -69,10 +84,14 @@ export class Match {
     const { race } = this, tick = race.tick + 1;
     for (const [idx, s] of this.seats) {
       s.minMargin = Math.min(s.minMargin, s.latest - tick);
-      if (++s.silent > ABSENT && !s.away && race.phase === PHASE.RACING && !race.karts[idx].finished) this.setAway(idx, true);
-      if (!s.away) race.setInput(idx, this.pickInput(s, tick));
+      this.watch(idx, s);
+      race.setInput(idx, this.pickInput(s, tick));
     }
     race.step();
+    // Dopo il passo, che azzera gli eventi: così il ritiro si legge anche sugli altri schermi.
+    for (const idx of this.leaving) retire(race, idx);
+    this.leaving.clear();
+    this.tally.step();
     for (const e of race.events) { e.tick = race.tick; this.events.push(e); }
     if (race.tick % SNAP_EVERY === 0) this.broadcast();
   }
@@ -116,6 +135,8 @@ export class Match {
 
   get finished() { return this.race.phase === PHASE.FINISHED; }
 
-  /** Classifica finale: indici dei kart, dal primo all'ultimo. */
-  order() { return this.race.standings().slice(); }
+  /** Ordine d'arrivo com'è adesso, indici dei kart: dopo la bandiera cambia finché c'è qualcuno in pista. */
+  order() { return arrivalOrder(this.race).slice(); }
+  /** Chi è ancora in pista a bandiera data. */
+  get racing() { return stillOut(this.race); }
 }

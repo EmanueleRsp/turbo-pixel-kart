@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#150f2b">
+  <title>Turbo Pixel Kart, altro schermo</title>
+  <link rel="icon" type="image/png" sizes="16x16" href="icona-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="icona-32.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="bande" aria-hidden="true"></canvas>
+  <div id="palco">
+    <canvas id="gioco" width="480" height="270" tabindex="0" role="application" aria-label="Turbo Pixel Kart, altro schermo"></canvas>
+    <div id="crt" aria-hidden="true"></div>
+  </div>
+  <p id="errore" class="errore" hidden>Questa finestra la apre il gioco quando si usano più schermi: <a href="./" style="color:inherit">vai al gioco</a>.</p>
+  <script>
+    // Finestra di un altro schermo: non fa niente da sé, la disegna e la ascolta la pagina del gioco (client/game/screens.js).
+    // Chi l'ha aperta può essere un'altra di queste finestre: si risale fino al gioco.
+    const same = (w) => { try { return !!w && !w.closed && (w.tpkSchermo || null); } catch { return null; } };
+    let game = opener;
+    try { while (game && !game.tpkSchermo && game.opener) game = game.opener; } catch { game = null; }
+    const mine = same(game);
+    // Il browser concede finestre e schermo intero a quella in cui si è premuto un tasto: queste vanno chiamate da qui.
+    globalThis.apri = (...a) => open(...a);
+    globalThis.ingrandisci = (w) => w.postMessage('ingrandisci', { targetOrigin: location.origin, delegate: 'fullscreen' });
+    addEventListener('message', (e) => { if (e.origin === location.origin && e.data === 'ingrandisci') globalThis.riempi?.(); });
+    if (mine) {
+      mine(window);
+      // Senza il gioco dietro (chiuso, ricaricato o caduto) resterebbe un'immagine ferma.
+      setInterval(() => { if (same(game) !== mine) close(); }, 500);
+    } else {
+      close();
+      document.getElementById('errore').hidden = false;
+    }
+  </script>
+</body>
+</html>

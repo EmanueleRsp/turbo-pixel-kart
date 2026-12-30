@@ -9,29 +9,38 @@
 </style>
 <nav></nav><main></main>
 <script type="module">
-// Tutta la grafica ingrandita, una sezione per volta: galleria.html?s=piloti&z=3
+// Tutta la grafica ingrandita, una sezione per volta: galleria.html?s=piloti&z=3. Con &c=<id>,<id> le sezioni dei piloti mostrano solo quelli.
 import { createArt } from '/art/index.js';
-import { CHARACTERS, KARTS, ITEM_IDS, ENTITY_TYPES, THEMES, SURF, CUPS } from '/shared/constants.js';
+import { CHARACTERS, KARTS, HATS, EYES, PAINTS, LIVERIES, CHARMS, PARTIES, RARITIES, ITEM_IDS, ENTITY_TYPES, THEMES, SURF, CUPS } from '/shared/constants.js';
 import { SCENERY_KINDS } from '/art/scenery.js';
 import { HAZARD_KINDS } from '/art/hazards.js';
 import { FX_NAMES } from '/art/fx.js';
 import { WALL_NAMES } from '/art/ground.js';
-const art = createArt(), q = new URLSearchParams(location.search), Z = +q.get('z') || 3, main = document.querySelector('main');
+const art = createArt(), q = new URLSearchParams(location.search), CAST = q.has('c') ? CHARACTERS.filter((c) => q.get('c').split(',').includes(c.id)) : CHARACTERS, Z = +q.get('z') || 3, main = document.querySelector('main');
 const show = (c, label, z = Z) => { const f = document.createElement('figure'), k = document.createElement('canvas'); k.width = c.width; k.height = c.height; k.getContext('2d').drawImage(c, 0, 0); k.style.width = c.width * z + 'px'; f.append(k); if (label) { const t = document.createElement('figcaption'); t.textContent = label; f.append(t); } main.append(f); return k; };
 const sp = (s, label, z) => show(art.toCanvas(s), label, z);
 /** Più fotogrammi in un canvas animato, appoggiati allo stesso punto. */
 const live = (fn, label, w = 100, h = 100, ax = w / 2, ay = h - 14) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const k = show(c, label), g = k.getContext('2d'); const step = (ms) => { const s = fn(ms / 1000); g.clearRect(0, 0, w, h); g.drawImage(art.toCanvas(s), Math.round(ax - s.ax), Math.round(ay - s.ay)); requestAnimationFrame(step); }; step(0); };
-const tile = (px, label) => { const c = document.createElement('canvas'); c.width = c.height = 128; const t = art.toCanvas({ w: 64, h: 64, px }), g = c.getContext('2d'); for (let i = 0; i < 4; i++) g.drawImage(t, (i & 1) * 64, (i >> 1) * 64); show(c, label, Math.min(Z, 2)); };
+const tile = (px, label) => { const c = document.createElement('canvas'); c.width = c.height = 128; const t = art.toCanvas({ w: Math.sqrt(px.length), h: Math.sqrt(px.length), px }), g = c.getContext('2d'); for (let i = 0; i < 4; i++) g.drawImage(t, (i & 1) * 64, (i >> 1) * 64); show(c, label, Math.min(Z, 2)); };
 const S = {
-  piloti() { for (const c of CHARACTERS) { const k = art.kart(c.id, 'classico'); for (const i of [0, 3, 6, 9, 12, 15]) sp(k.frames[i], i ? '' : c.name); main.append(document.createElement('br')); } },
+  piloti() { for (const c of CAST) { const k = art.kart(c.id, 'classico'); for (const i of [0, 3, 6, 9, 12, 15]) sp(k.frames[i], i ? '' : c.name); main.append(document.createElement('br')); } },
+  dietro() { for (const c of CAST) sp(art.kart(c.id, 'classico').frames[0], c.name, 2); main.append(document.createElement('br')); for (const c of CAST) sp(art.kart(c.id, 'classico').frames[0], '', 1); },
+  cappelli() { for (const c of CAST) { for (const h of HATS) { const k = art.kart(c.id, 'classico', undefined, { hat: h.id }); sp(k.frames[13], h.id ? h.name : c.name, 2); sp(k.frames[0], '', 2); } main.append(document.createElement('br')); } },
+  occhi() { for (const c of CAST) { for (const e of EYES) { sp(art.kart(c.id, 'classico', undefined, { eyes: e.id }).frames[13], e.id === 'dot' ? c.name : e.name, 2); show(art.portrait(c.id, 32, { eyes: e.id }), '', 2); } main.append(document.createElement('br')); } },
+  ritratti() { for (const c of CAST) { for (const h of HATS) show(art.portrait(c.id, 32, { hat: h.id }), h.id ? h.name : c.name); for (const h of HATS) show(art.portrait(c.id, 16, { hat: h.id }), ''); main.append(document.createElement('br')); } },
   kart() { KARTS.forEach((b, n) => { const k = art.kart(CHARACTERS[n].id, b.id); for (const f of [k.frames[0], k.lean.l[0], k.lean.r[0], k.frames[4], k.frames[10], k.frames[14]]) sp(f, f === k.frames[0] ? b.name : ''); main.append(document.createElement('br')); }); },
-  giro() { for (const c of CHARACTERS) { const k = art.kart(c.id, KARTS[CHARACTERS.indexOf(c) % 6].id); live((t) => k.frames[Math.floor(t * 8) % 24], c.name, 120, 120, 60, 100); } },
+  giro() { CAST.forEach((c, i) => { const k = art.kart(c.id, KARTS[i % KARTS.length].id, undefined, { hat: HATS[1 + i % (HATS.length - 1)]?.id, eyes: EYES[i % 6]?.id }); live((t) => k.frames[Math.floor(t * 8) % 24], c.name, 120, 140, 60, 120); }); },
+  rarita() { for (const c of CAST) { RARITIES.forEach((r, rarity) => { for (const shiny of [false, true]) { const k = art.kart(c.id, 'classico', undefined, { rarity, shiny }); sp(k.frames[0], shiny ? 'shiny' : rarity ? r.name : c.name, 2); sp(k.frames[13], '', 2); } }); main.append(document.createElement('br')); } },
+  tinte() { for (const p of PAINTS) { for (const b of KARTS) sp(art.kart(CAST[0].id, b.id, undefined, { paint: p.id }).frames[b.id === 'classico' ? 14 : 2], b.id === 'classico' ? p.name : '', 1); main.append(document.createElement('br')); } },
+  livree() { for (const l of LIVERIES) for (const i of [0, 3, 14]) { for (const [n, b] of KARTS.entries()) sp(art.kart(CAST[0].id, b.id, undefined, { livery: l.id, paint: PAINTS[n + 1].id }).frames[i], n ? '' : l.name, 1); main.append(document.createElement('br')); } },
+  portafortuna() { for (const c of CHARMS) { for (const b of KARTS) sp(art.kart(CAST[0].id, b.id, undefined, { charm: c.id }).frames[2], b.id === 'classico' ? c.name : '', 1); main.append(document.createElement('br')); } },
+  feste() { for (const p of PARTIES) { for (const l of art.party(p.id)) live((t) => l[Math.floor(t * 9) % l.length], p.name, 30, 40, 15, 22); main.append(document.createElement('br')); } },
   icone() { for (const id of ITEM_IDS) show(art.icon(id), id, Z + 1); for (const id of ITEM_IDS) show(art.icon(id), '', 1); },
   oggetti() { for (const e of ['scatola', 'monetapista', ...ENTITY_TYPES, ...['buccia', 'disco', 'cacciatore'].map((i) => 'orbita_' + i)]) live((t) => art.entity(e, e === 'esplosione' ? t % 0.6 : t), e, 110, 110, 55, 80); },
   scenario() { for (const k of SCENERY_KINDS) sp(art.scenery(k), k); },
   ostacoli() { for (const k of HAZARD_KINDS) live((t) => art.hazard(k, t), k, 170, 200, 85, 180); for (const k of ['mucca', 'auto', 'granchio']) live((t) => art.hazard(k, t, t), k + ' (gira)', 150, 130, 75, 110); },
   effetti() { for (const n of FX_NAMES) { art.fx(n).forEach((s, i) => sp(s, i ? '' : n)); main.append(document.createElement('br')); } },
-  extra() { for (const c of CHARACTERS) { sp(art.glider(c.id)[0], c.name); sp(art.glider(c.id)[4]); sp(art.rocket(c.id)[0]); sp(art.rocket(c.id)[14]); sp(art.balloon(c.colors[0])); } },
+  extra() { for (const c of CAST) { sp(art.glider(c.id)[0], c.name); sp(art.glider(c.id)[4]); sp(art.rocket(c.id)[0]); sp(art.rocket(c.id)[14]); sp(art.balloon(c.colors[0])); } },
   suoli() { for (const t of THEMES) { const g = art.ground(t); for (const [n, s] of Object.entries(SURF)) tile(g.mats[s], `${t} ${n}`); tile(g.matsVoid[0], `${t} animato`); main.append(document.createElement('br')); } for (const w of WALL_NAMES) sp({ ...art.wall(w) }, w); },
   fondali() { for (const t of THEMES) { const b = art.backdrop(t), c = document.createElement('canvas'); c.width = 1024; c.height = 160; const g = c.getContext('2d'); g.drawImage(art.toCanvas(b.sky), 0, 0); for (const l of b.layers) g.drawImage(art.toCanvas(l), 0, 160 - l.h); show(c, t, Math.min(Z, 2)); } },
   ui() {

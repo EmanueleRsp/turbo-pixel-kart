@@ -1,4 +1,7 @@
 * { box-sizing: border-box; margin: 0; }
+:root {
+  --safe-top: env(safe-area-inset-top, 0px); --safe-right: env(safe-area-inset-right, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px); --safe-left: env(safe-area-inset-left, 0px);
+}
 html, body {
   height: 100%; overflow: hidden; background: #150f2b; color: #fff1d6;
   font: 16px/1.4 ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
@@ -8,6 +11,8 @@ html, body {
 #bande { position: fixed; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
 #palco { position: absolute; left: 0; top: 0; background: #150f2b; box-shadow: 0 0 0 4px #150f2b; }
 #gioco { display: block; width: 100%; height: 100%; outline: none; image-rendering: crisp-edges; image-rendering: pixelated; }
+/* I comandi a tocco: sopra a tutto, ma il dito lo legge la finestra. */
+.foglio { position: fixed; pointer-events: none; image-rendering: pixelated; }
 #palco.mano #gioco { cursor: pointer; }
 #palco.nascosto, #palco.nascosto #gioco { cursor: none; }
 /* Le linee seguono i pixel logici: --px è l'altezza di uno di essi. */
@@ -18,7 +23,26 @@ html, body {
     radial-gradient(ellipse at center, transparent 62%, rgb(8 4 22 / .42) 100%);
 }
 #palco.crt #crt { display: block; }
-#gira { display: none; position: fixed; left: 0; right: 0; bottom: 12vh; padding: 0 max(24px, 14vw); text-align: center; color: #ffd23e; }
-@media (orientation: portrait) and (pointer: coarse) { #gira { display: block; } }
+#gira {
+  display: none; position: fixed; inset: 0; z-index: 10;
+  background: rgba(21, 15, 43, 0.96); color: #ffd23e;
+  flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  font: bold 18px/1.3 ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  text-align: center; padding: 24px;
+}
+.gira-tel {
+  width: 44px; height: 76px; border: 3px solid #ffd23e; border-radius: 8px; position: relative;
+  animation: gira-ruota 2.4s ease-in-out infinite;
+}
+.gira-tel::after {
+  content: ''; position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%);
+  width: 8px; height: 8px; border: 2px solid #ffd23e; border-radius: 50%;
+}
+@keyframes gira-ruota {
+  0%, 30% { transform: rotate(0deg); }
+  50%, 80% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
+}
+@media (orientation: portrait) and (pointer: coarse) { #gira { display: flex; } }
 .errore { position: fixed; inset: auto 0 0; padding: 14px 20px; background: #e8354a; color: #fff; text-align: center; user-select: text; -webkit-user-select: text; }
 .errore[hidden] { display: none; }

@@ -1,6 +1,6 @@
 // Ciò che i bot sanno della pista, preparato una volta: la strada e ogni scorciatoia diventano un "binario"
 // a passo costante con mezzeria, normali, traiettoria, fascia percorribile e oggetti già proiettati sopra.
-import { CELL, GRID, SURF, WORLD } from '../../constants.js';
+import { CELL, GRAVITY, GRID, PACE, SURF, WORLD, isFast } from '../../constants.js';
 import { angleDiff, clamp } from '../../math.js';
 import { hazardState } from '../../track/index.js';
 import { nearestSeg } from '../progress.js';
@@ -14,7 +14,8 @@ const DROP_MARGIN = 34;      // e quando di là si cade
 const DROP_REACH = 44;
 const STRAIGHT = 1 / 620;    // sotto questa curvatura non si parla di curva
 const EASE = 0.34;           // spostamento laterale ammesso per unità di strada quando la fascia si stringe
-export const LEAD = 13, TAIL = 16;  // campioni di strada attaccati prima e dopo una scorciatoia, per imboccarla e uscirne in curva dolce
+const LEAD = 13, LEAD_FAST = 18; // a 200cc la scorciatoia si imbocca da più lontano
+export const TAIL = 16;  // campioni di strada attaccati prima e dopo una scorciatoia, per imboccarla e uscirne in curva dolce
 const RUN_UP = 300, LEAP_MARGIN = 58;
 const ARC_GAP = 5;           // campioni di dritto tollerati dentro la stessa curva
 
@@ -38,25 +39,28 @@ function makeRail(pts, closed) {
 }
 
 /** Fascia laterale percorribile attorno alla traiettoria, più stretta dove oltre il bordo si cade. */
-function scanCorridor(track, r, i, hw, solids, inGap) {
+function scanCorridor(track, r, i, hw, solids, inGap, fast) {
   if (inGap) { r.lo[i] = -hw + 40; r.hi[i] = hw - 40; return; }
   const at = (d) => surfAtXY(track, r.x[i] + r.nx[i] * d, r.y[i] + r.ny[i] * d), base = at(r.dl[i]);
   const ok = GOOD.has(base) ? GOOD : SLOW.has(base) ? SLOW : ANY;
   const near = solids.filter((o) => (o.x - r.x[i]) ** 2 + (o.y - r.y[i]) ** 2 < (hw + o.r + 60) ** 2);
   const free = (d) => ok.has(at(d)) && near.every((o) => (o.x - r.x[i] - r.nx[i] * d) ** 2 + (o.y - r.y[i] - r.ny[i] * d) ** 2 > (o.r + 16) ** 2);
+  // A 200cc il margine dal vuoto vale anche se la traiettoria rasenta un buco, e si parte da dove la strada c'è.
+  let from = r.dl[i];
+  if (fast) for (let d = 4; !free(from) && d < hw; d += 4) for (const s of [1, -1]) if (Math.abs(r.dl[i] + s * d) <= hw && free(r.dl[i] + s * d)) from = r.dl[i] + s * d;
   const scan = (dir) => {
     let d = 0;
-    while (Math.abs(r.dl[i] + dir * (d + 4)) <= hw && free(r.dl[i] + dir * (d + 4))) d += 4;
+    while (Math.abs(from + dir * (d + 4)) <= hw && free(from + dir * (d + 4))) d += 4;
     let drop = false;
     for (let e = 4; e <= DROP_REACH && !drop; e += 4) {
-      const s = at(r.dl[i] + dir * (d + e));
+      const s = at(from + dir * (d + e));
       if (s === SURF.WALL) break;
       drop = deadly(s);
     }
     if (drop) r.drop[i] = 1;
-    return Math.max(0, d - (drop ? DROP_MARGIN : SIDE_MARGIN));
+    return Math.max(fast && drop ? -Infinity : 0, d - (drop ? DROP_MARGIN : SIDE_MARGIN));
   };
-  r.lo[i] = r.dl[i] - scan(-1); r.hi[i] = r.dl[i] + scan(1);
+  r.lo[i] = from - scan(-1); r.hi[i] = from + scan(1);
 }
 
 /** I restringimenti (buchi, ostacoli) si preparano da lontano: il limite rientra poco alla volta, mai di scatto. */
@@ -151,21 +155,37 @@ function pastLanding(r, path, g, length) {
   return 70;
 }
 
-const courses = new WeakMap();
-/** Binari della pista: `rails[0]` è la strada, gli altri le scorciatoie nell'ordine di track.shortcuts. */
-export function courseOf(track) {
+/** Quanto si può volare da una rampa restando sulla strada: oltre, si atterra fuori. Solo a 200cc, dove i salti si allungano. */
+function measureLeaps(track, r) {
+  for (const o of r.pickups) {
+    if (o.kind !== 'ramp' || o.glide) continue;
+    const { x, y, ang, power } = track.ramps[o.id];
+    o.air = (2 * power) / PACE / GRAVITY; o.far = 200; // secondi in aria, unità di volo
+    for (let i = o.i; o.far < 480; o.far += 20) {
+      const px = x + Math.cos(ang) * o.far, py = y + Math.sin(ang) * o.far;
+      i = projectOn(r, px, py, i, 0, 40);
+      const d = lateral(r, i, px, py);
+      if (d < r.lo[i] + 10 || d > r.hi[i] - 10) break;
+    }
+  }
+}
+
+const plain = new WeakMap(), quick = new WeakMap();
+/** Binari della pista: `rails[0]` è la strada, gli altri le scorciatoie nell'ordine di track.shortcuts. A 200cc margini e salti si misurano apposta. */
+export function courseOf(track, cc = 0) {
+  const courses = isFast(cc) ? quick : plain;
   let c = courses.get(track);
-  if (!c) courses.set(track, c = build(track));
+  if (!c) courses.set(track, c = build(track, isFast(cc)));
   return c;
 }
 
-function build(track) {
+function build(track, fast) {
   const { path, line, length } = track, n = path.length, solids = (track.scenery || []).filter((o) => o.solid);
   const main = makeRail(path.map((p) => [p.x, p.y]), true);
   main.step = length / n;
   const inGap = (s) => (track.gaps || []).some((g) => !g.bypass && mod(s - g.s0 + 12, length) <= g.len + 24);
   for (let i = 0; i < n; i++) main.dl[i] = lateral(main, i, line[i].x, line[i].y);
-  for (let i = 0; i < n; i++) scanCorridor(track, main, i, path[i].hw, solids, inGap(path[i].s));
+  for (let i = 0; i < n; i++) scanCorridor(track, main, i, path[i].hw, solids, inGap(path[i].s), fast);
   for (const g of track.gaps || []) if (!g.bypass) for (let i = 0; i < n; i++) {
     // Attorno ai salti ci si tiene lontani dai fianchi: in aria non si corregge.
     const d = mod(path[i].s - g.sRamp + 200, length), room = Math.max(24, path[i].hw - LEAP_MARGIN);
@@ -186,12 +206,12 @@ function build(track) {
   placeMovers(track, main, (i) => path[i].hw);
 
   const cuts = (track.shortcuts || []).map((sc) => {
-    const inI = nearestSeg(track, ...sc.pts[0]), outI = nearestSeg(track, ...sc.pts[sc.pts.length - 1]);
+    const inI = nearestSeg(track, ...sc.pts[0]), outI = nearestSeg(track, ...sc.pts[sc.pts.length - 1]), before = fast ? LEAD_FAST : LEAD;
     const onLine = (i) => { const p = line[mod(i, n)]; return [p.x, p.y]; };
-    const lead = Array.from({ length: 6 }, (_, q) => onLine(inI - LEAD + q)), tail = Array.from({ length: 7 }, (_, q) => onLine(outI + TAIL - 6 + q));
+    const lead = Array.from({ length: 6 }, (_, q) => onLine(inI - before + q)), tail = Array.from({ length: 7 }, (_, q) => onLine(outI + TAIL - 6 + q));
     const inner = sc.pts.slice(1, -1), pts = soften(resample([...lead, ...inner, ...tail])), r = makeRail(pts, false), m = r.n;
-    const inside = (i) => i > LEAD && i < m - TAIL, hwOf = (i) => (inside(i) ? sc.hw : 100);
-    for (let i = 0; i < m; i++) scanCorridor(track, r, i, hwOf(i), solids, false);
+    const inside = (i) => i > before && i < m - TAIL, hwOf = (i) => (inside(i) ? sc.hw : 100);
+    for (let i = 0; i < m; i++) scanCorridor(track, r, i, hwOf(i), solids, false, fast);
     easeCorridor(r);
     measureTurns(r);
     placePickups(track, r, hwOf);
@@ -199,8 +219,9 @@ function build(track) {
     // Dove finisce l'asfalto: è lì che va acceso il turbo.
     let soft = 0;
     while (soft < m - 1 && GOOD.has(surfAtXY(track, r.x[soft], r.y[soft]))) soft++;
-    return Object.assign(r, { needsBoost: !!sc.needsBoost, hw: sc.hw, inI, outI, inD: lateral(main, inI, ...sc.pts[0]), soft });
+    return Object.assign(r, { needsBoost: !!sc.needsBoost, hw: sc.hw, lead: before, inI, outI, inD: lateral(main, inI, ...sc.pts[0]), soft });
   });
+  if (fast) for (const r of [main, ...cuts]) measureLeaps(track, r);
   return { rails: [main, ...cuts], lap: length };
 }
 

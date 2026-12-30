@@ -1,57 +1,73 @@
 // Schermata di gara: caricamento, sorvolo, gara, pausa, arrivo e risultati. Vale per sessioni locali e in rete.
-import { PHASE, MODE } from '/shared/constants.js';
+import { GIRO_OPEN, PHASE, MODE } from '/shared/constants.js';
+import { mates } from '/shared/sim/teams.js';
 import { C, W, H, rect, chip, board, kerb, ease, wrapText } from './kit.js';
 import { drawMap, themeOf, nameOf } from './track-art.js';
 import { createPauseMenu } from './pause.js';
+import { createDuelTalk } from './duel-talk.js';
+import { createVoices } from '../audio/voices.js';
+import { drawGoals } from './relic-goals.js';
 import { createResults, collectResults } from './results.js';
+import { createReplay } from './replay-screen.js';
+import { createReel } from '../game/replay.js';
+import { createRumble } from '../game/rumble.js';
 import { PLAYER_COLORS } from '../game/setup.js';
-import { drawTouch } from './touch-overlay.js';
+import { applyOutcome } from '../game/rewards.js';
+import { createDirector, shotText } from '../game/director.js';
 import { padWord } from './pad-art.js';
-import { areasFor, drawDividers, SPARE } from './split.js';
+import { areasFor, areasOn, drawDividers, SPARE } from './split.js';
+import { inPlay, seenByAll } from '../game/veil.js';
+import { createTips } from './tips.js';
 
 const FLYOVER_S = 6.5;
 const FINISH_S = 3.2;
-const TIPS = [
-  'Tieni premuto il salto in curva: più a lungo derapi, più forte è il turbo.',
-  'Accelera quando il conto passa dal due all\'uno per la partenza razzo.',
-  'Sta\' in scia a un kart per un secondo: arriva il turbo.',
-  'Salta sulle rampe: l\'acrobazia regala un turbo all\'atterraggio.',
-  'Ogni moneta ti rende un po\' più veloce, fino a dieci.',
-  'Tieni un oggetto premuto per portartelo dietro come scudo.',
-  'Il megafono è l\'unica difesa dalla corona.',
-  'Nelle zone antigravità urtare gli altri dà velocità.',
-  'Il fantasmino ruba un oggetto e ti rende intoccabile.',
-];
+const OUT_S = 2.4;                 // eliminati: tanto si resta a guardare dove si è usciti, poi tocca alla regia
 
 export function createRaceScreen(app) {
   const { art, input, audio, renderer, hud, chrome } = app;
-  const pause = createPauseMenu(app), results = createResults(app);
-  let job = null, session = null, state = 'load', t = 0, token = 0, finishT = 0, tip = '', watch = null, musicOn = false, outcome = null, focused = false;
+  const tips = createTips(app), pause = createPauseMenu(app), results = createResults(app), talk = createDuelTalk(app), replay = createReplay(app), rumble = createRumble(input);
+  let reel = null;           // la pellicola di questa gara, se poi si rivede
+  let job = null, session = null, state = 'load', t = 0, token = 0, finishT = 0, tip = null, watch = null, musicOn = false, outcome = null, focused = false, voices = null;
 
+  const director = createDirector(), outAt = [];
+  /** Nell'eliminazione chi è fuori, o chi guarda soltanto, segue i duelli scelti dalla regia. */
+  const directed = () => !!session.race.config.rules?.knockout;
   const split = () => session.localIdxs.length > 1;
+  /** Su quanti schermi si dividono i giocatori: solo finché si corre, il resto si vede uguale su tutti. */
+  const spread = () => (split() && (state === 'run' || state === 'finish') ? Math.min(session.localIdxs.length, app.screens?.count ?? 1) : 1);
+  let screens = 1;
   let gone = [];             // giocatori già segnalati senza gamepad
-  const mine = () => (spectating() ? [] : session.localIdxs).map((i) => session.race.karts[i]).filter(Boolean);
+  const seats = () => (spectating() ? [] : session.localIdxs), mine = () => seats().map((i) => session.race.karts[i]).filter(Boolean);
   const myRaceDone = () => mine().length > 0 && mine().every((k) => k.finished || k.out);
 
   function views() {
-    const intro = state === 'intro', after = state === 'finish' || state === 'results';
+    const intro = state === 'intro', after = state === 'finish' || state === 'replay' || state === 'results';
     const one = (idx, area, n) => {
       const k = session.race.karts[idx], out = k?.out && !after, done = !!k && (k.finished || k.out);
-      // Chi è eliminato dalla battaglia segue il primo ancora in campo: del suo kart non resta nulla da guardare.
-      const kartIdx = out ? session.race.standings().find((i) => !session.race.karts[i].out) ?? idx : idx;
+      // Chi è eliminato dalla battaglia segue il primo ancora in campo, dall'eliminazione il duello del momento: del suo kart non resta nulla da guardare.
+      if (!out) outAt[n] = null; else outAt[n] ??= t;
+      const kartIdx = after && k?.out ? session.race.standings()[0] : !out || t - outAt[n] < OUT_S ? idx : directed() ? director.idx : stillIn(k) ?? idx;
       const mode = intro ? 'flyover' : after || (done && !out) ? 'orbit' : 'chase';
-      return { kartIdx, ...area, ...(split() ? { player: n } : {}), lookBack: !done && state === 'run' && looks[n], mode, ...(intro ? { t: Math.min(1, t / FLYOVER_S) } : {}) };
+      // `guest`: si guarda la gara di un altro, e il suo cartello d'arrivo non è per questa vista. `own`: il kart di chi gioca qui.
+      // `eyes`: finché gioca, vede coi suoi occhi e chi è invisibile gli sfugge. Il riquadro di chi è fuori lo guardano anche gli altri: vale per chi, su questo schermo, è ancora in campo.
+      return { kartIdx, own: idx, ...(state === 'run' && k && !spectating() ? { eyes: done ? inPlay(session.race.karts, session.localIdxs) : [idx] } : {}), guest: kartIdx !== idx, ...area, ...(split() ? { player: n } : {}), lookBack: !done && state === 'run' && looks[n], mode, ...(intro ? { t: Math.min(1, t / FLYOVER_S) } : {}) };
     };
     const [full] = areasFor(1);
     if (intro) return [one(session.localIdxs[0], full, 0)];
     if (spectating()) return [{ ...one(session.spectator ? session.localIdxs[0] : watched(), full, 0), mode: 'chase' }];
-    return areasFor(session.localIdxs.length).map((area, n) => one(session.localIdxs[n], area, n));
+    return areasOn(session.localIdxs.length, spread()).map((area, n) => one(session.localIdxs[n], area, n));
+  }
+  /** Chi seguire da eliminati: prima un compagno ancora in campo, poi il primo della classifica. Mai chi è invisibile a chi gioca ancora qui: il riquadro direbbe dov'è. */
+  function stillIn(me) {
+    const alive = session.race.standings().filter((i) => !session.race.karts[i].out && seenByAll(session.race.karts, session.localIdxs, session.race.karts[i]));
+    return alive.find((i) => mates(session.race.karts[i], me)) ?? alive[0];
   }
   const looks = [], doneAt = [];     // per giocatore: guarda dietro, istante dell'arrivo
 
   /** In rete chi arriva a gara iniziata guarda: la sessione gli presta un kart da seguire e lo cambia lei coi comandi. */
   const spectating = () => !!session.spectator || !session.localIdxs.length;
   function watched() {
+    if (directed()) return Math.max(0, director.idx);
     const order = session.race.standings();
     if (watch === null || !order.includes(watch)) watch = order[0] ?? 0;
     return watch;
@@ -63,8 +79,10 @@ export function createRaceScreen(app) {
     if (my !== token) return;
     const t0 = performance.now();
     try {
-      session = job.session || job.make();
-      await renderer.loadTrack(session.track, art);
+      const made = job.session || await job.make();
+      if (my !== token) { made.destroy(); return; }   // intanto si è andati altrove
+      session = made;
+      await renderer.loadTrack(session.track, art, { states: session.states, rules: session.race.config.rules });
       // Un kart per volta: la scheda continua a muoversi e il primo sorpasso in gara non fa scatti.
       for (const player of session.race.config.players) {
         if (my !== token) return;
@@ -73,7 +91,7 @@ export function createRaceScreen(app) {
       }
     } catch (e) {
       console.error('Gara non avviata:', e);
-      if (my === token) { app.toast('Questa gara non si è potuta avviare'); job.quit(); }
+      if (my === token) { app.toast('Impossibile avviare la gara'); job.quit(); }
       return;
     }
     // In locale la scheda resta il tempo di leggere il consiglio; in rete gli altri stanno già partendo.
@@ -81,30 +99,38 @@ export function createRaceScreen(app) {
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     if (my !== token) return;
     hud.reset(session.track, session);
+    // Nei duelli parlano i rivali, e nelle terre non c'è una gara da commentare.
+    voices = session.race.config.rules?.duel || session.race.config.rules?.roam ? null : createVoices();
     input.flush();
     t = 0; doneAt.length = 0;
+    // Da soli contro il tempo non c'è nessuno da rivedere, e un giro di prova non è una gara.
+    const { mode, players } = session.race.config;
+    reel = app.save.options.replay && !job.over && mode !== MODE.TRIAL && players.length > 1 ? createReel(session) : null;
     if (session.kind === 'net' || job.skipIntro || session.track.arena) startRun();
-    else { state = 'intro'; audio.jingle('intro'); }
+    else {
+      state = 'intro'; audio.jingle('intro');
+      if (job.duel) talk.show(session.race.config.players.find((p) => p.rival), job.duel.before);
+    }
   }
 
   function startRun() {
-    state = 'run'; t = 0;
+    state = 'run'; t = 0; screens = app.screens?.count ?? 1;      // conta chi se ne va da adesso, non dall'ultima gara
     input.flush();
     input.setTouchGame(true);
     session.update(performance.now());
     // Solo se la pagina ha perso il fuoco durante il caricamento: col gamepad si gioca anche senza averla mai cliccata.
-    if (session.kind === 'local' && (document.hidden || (focused && !document.hasFocus()))) openPause();
+    if (session.kind === 'local' && (document.hidden || (focused && !(input.focused ?? document.hasFocus())))) openPause();
   }
 
   function raceMusic(events) {
     if (events.some((e) => e.type === 'go') || (!musicOn && session.race.phase === PHASE.RACING)) {
-      musicOn = true; audio.music(session.track.arena ? 'battaglia' : session.track.id);
+      musicOn = true; audio.music(job.music ?? (session.track.arena ? 'battaglia' : session.track.id));
     }
   }
 
   function openPause({ by = '', lost = [] } = {}) {
     if (state !== 'run' || pause.open) return;
-    pause.show({ net: session.kind === 'net', canRestart: !!job.restart, players: session.localIdxs.length, by, lost });
+    pause.show({ net: session.kind === 'net', watch: spectating(), canRestart: !!job.restart, players: session.localIdxs.length, by, lost, screens: split() && !!app.screens?.possible, item: inHand(by) });
     session.setPaused?.(true);
     input.setTouchGame(false);
     if (session.kind === 'local') audio.stopEngines();
@@ -116,8 +142,21 @@ export function createRaceScreen(app) {
     pause.hide(); session.setPaused?.(false); input.flush(); input.setTouchGame(true);
   }
 
+  /** L'oggetto già uscito dalla ruota di chi ha messo in pausa, o null: anche quando in più giocatori non si sa chi è stato. */
+  function inHand(by) {
+    if (split() && !by) return null;
+    const k = mine()[by ? +by.slice(1) - 1 : 0];
+    return k?.items[0] && !(k.roulette[0] > 0) ? k.items[0].id : null;
+  }
+
   /** Chi ha premuto pausa, se in più giocatori si può dire. */
-  const pausedBy = () => { const n = split() ? session.localIdxs.findIndex((_, i) => input.menu(i).pause) : -1; return n < 0 ? '' : `G${n + 1}`; };
+  function pausedBy() {
+    if (!split()) return '';
+    let n = session.localIdxs.findIndex((_, i) => input.menu(i).pause);
+    // Esc e P sono di tutta la tastiera: dicono chi è stato solo se alla tastiera c'è una persona sola.
+    if (n < 0 && input.device !== 'pad') { const typing = input.seats.list.flatMap((s, i) => (s.dev[0] === 'k' ? [i] : [])); if (typing.length === 1) [n] = typing; }
+    return n < 0 ? '' : `G${n + 1}`;
+  }
 
   /** Un gamepad che sparisce mentre si guida ferma la gara locale; in rete si può solo avvisare. */
   function watchPads() {
@@ -135,15 +174,54 @@ export function createRaceScreen(app) {
   }
 
   function showResults() {
+    // Un giro di prova non è una gara: niente tabella, niente premi.
+    if (job.over) { state = 'left'; job.over(); return; }
     state = 'results'; audio.stopEngines();
     outcome = collectResults(session, job);
+    if (!waiting()) record();
     results.show(outcome, job.actions(outcome));
     audio.music('podio');
+  }
+
+  /** L'esito aspetta solo se il trofeo dipende ancora da chi è in pista: ultima gara di una coppa, posto finale in bilico. */
+  const waiting = () => (outcome.pending = session.kind === 'local' && !session.earned && !!job.pending?.(outcome));
+  /** Scrive esito e premi, una volta sola. In LAN l'esito lo scrive il server e lo registra la lobby appena arriva. */
+  function record() {
+    if (session.kind !== 'local' || session.earned) return;
+    const o = session.outcome(job.close(outcome));
+    session.earned = { outcome: o, rewards: applyOutcome(app.save, o) };
+    outcome.pending = false;
+  }
+
+  /** Finito il cartello d'arrivo: la moviola, se c'è qualcosa da rivedere, poi i risultati. */
+  function afterFinish() {
+    const film = reel; reel = null;
+    if (!film || !replay.show(film, session)) { showResults(); return; }
+    state = 'replay'; audio.stopEngines();
+  }
+
+  /** Su questo computer non corre più nessuno: si può andare dritti ai risultati. In rete no, la gara è anche degli altri. */
+  const mayHurry = () => session.kind === 'local' && myRaceDone() && mine().every((k) => k.out);
+  function direct(dt, m, p) {
+    const idx = director.update(session.race, session.paused ? 0 : dt);
+    if (session.spectator && idx >= 0) session.localIdxs[0] = idx;
+    const free = spectating() || (myRaceDone() && t - Math.max(...outAt.map((v) => v ?? 0)) > OUT_S);
+    if (!free) return;
+    if (m.left || m.right) { director.turn(session.race, m.right ? 1 : -1); audio.sfx('menuMove'); }
+    else if (mayHurry() && !session.hurry && (m.ok || p.pressed)) { session.hurry = true; audio.stopEngines(); audio.sfx('menuOk'); }
+  }
+  /** Quali motori si sentono da vicino: chi è fuori sente quello che guarda. */
+  const heard = () => (directed() && director.idx >= 0 ? [...new Set(session.localIdxs.map((i) => (session.race.karts[i]?.out ? director.idx : i)))] : session.localIdxs);
+
+  /** I kart da cui si ascolta: il proprio; quello inquadrato per chi guarda, è eliminato o è arrivato. */
+  function voiceEars(frame) {
+    return [...new Set(views().map((v) => v.kartIdx))].map((i) => frame.karts[i]).filter(Boolean).map((k) => ({ x: k.x, y: k.y, ang: k.ang, team: k.team }));
   }
 
   function runInputs() {
     const waiting = session.race.phase === PHASE.COUNTDOWN;
     session.localIdxs.forEach((_, n) => {
+      if (directed() && session.spectator) return;   // chi guarda sceglie con la regia, non con la sessione
       const i = input.read(n, { waiting });
       looks[n] = i.look;
       session.setInput(n, i);
@@ -153,13 +231,19 @@ export function createRaceScreen(app) {
   return {
     get session() { return session; },
     get state() { return state; },
+    /** Si sta guardando o guidando: non è il momento di aprire finestre. */
+    get busy() { return ['intro', 'run', 'finish', 'replay'].includes(state) && !pause.open; },
+    get replay() { return replay; }, get pause() { return pause; },
+    /** La tabella d'arrivo mostrata, da `collectResults`. */
+    get table() { return outcome; },
+    get choices() { return state === 'results' ? results.choices : []; },
     enter(params) {
       job = params; session = null; state = 'load'; t = 0; watch = null; musicOn = false; outcome = null;
-      looks.length = 0; focused = document.hasFocus();
+      looks.length = 0; outAt.length = 0; director.reset(); focused = document.hasFocus();
       // Un gamepad già spento nei menu non è una novità: chi è arrivato fin qui sta usando altro.
       gone = input.seated ? [] : input.missing;
-      pause.hide(); results.hide();
-      tip = TIPS[Math.floor(Math.random() * TIPS.length)];
+      pause.hide(); results.hide(); replay.hide(); reel = null;
+      tip = job.tip || tips.next(job.session?.race.config ?? { power: app.save.options.power, ...job.config }, { players: job.session ? 1 : app.flow.players, voice: !!job.session && !!app.voice?.on });
       audio.music(null);
       load();
     },
@@ -176,6 +260,9 @@ export function createRaceScreen(app) {
     update(dt) {
       t += dt;
       if (state === 'load') return;
+      // Uno schermo in meno o in più: i riquadri si spostano, ma a gara ferma.
+      const had = screens; screens = app.screens?.count ?? 1;
+      if (screens !== had && split() && state === 'run' && !pause.open) { openPause(); return; }
       const m = input.menu(), p = input.pointer();
       if (pause.open) {
         const act = pause.update(dt);
@@ -184,14 +271,15 @@ export function createRaceScreen(app) {
         else if (act === 'quit') job.quit();
         if (session?.kind !== 'net') return;
       } else if (state === 'intro') {
-        if (t > FLYOVER_S || (t > 0.4 && (m.ok || m.pause || p.pressed))) startRun();
+        if (job.duel) { talk.update(dt, m, p); if (talk.done) startRun(); } else if (t > FLYOVER_S || (t > 0.4 && (m.ok || m.pause || p.pressed))) startRun();
         return;
       } else if (state === 'run' && watchPads()) return;
       else if (state === 'run' && m.pause) { openPause({ by: pausedBy() }); return; }
 
       if (!pause.open) {
         if (state === 'run') runInputs();
-        if (!session.spectator && spectating() && (m.left || m.right)) {
+        if (state === 'run' && directed()) direct(dt, m, p);
+        else if (!session.spectator && spectating() && (m.left || m.right)) {
           const order = session.race.standings(), i = order.indexOf(watched());
           watch = order[(i + (m.right ? 1 : -1) + order.length) % order.length];
         }
@@ -199,40 +287,69 @@ export function createRaceScreen(app) {
       session.update(performance.now());
       const events = session.drainEvents();
       const frame = session.frame();
+      if (state === 'replay') {
+        // La gara continua dietro le quinte: si vedono e si sentono solo le scene.
+        if (replay.update(dt)) { replay.hide(); showResults(); }
+        return;
+      }
+      if (!session.hurry) reel?.push(frame, events);     // in avanti veloce non c'è niente da rivedere
+      if (state === 'run' || state === 'finish') rumble.handle(events, session);
       renderer.handleEvents(events);
       hud.handleEvents(events, session);
       audio.handleEvents(events, session, frame);
-      if (state !== 'results') { raceMusic(events); audio.updateEngines(frame, session.localIdxs); }
+      if (state === 'run' || state === 'finish') cry(events, frame, dt);
+      if (state !== 'results') { raceMusic(events); if (!session.hurry) audio.updateEngines(frame, heard(), seats()); }
+      // Chat vocale: volume e panoramica dalla prossimità. In gare locali non succede nulla.
+      if (session.kind === 'net') app.voice?.update(frame, voiceEars(frame));
 
       // Il server ha chiuso la gara prima dell'arrivo (ospite uscito, collegamento perso): si torna alla lobby col motivo.
-      if (session.over && state === 'run') { if (session.reason) app.toast(session.reason); job.quit(); return; }
+      if (session.over && state === 'run') { state = 'left'; if (session.reason && !session.closed) app.toast(session.reason); job.quit(); return; }   // se è caduto il collegamento, il motivo lo scrive la lobby
       const over = session.race.phase === PHASE.FINISHED || session.race.isOver?.();
       if (state === 'run' && over) { if (pause.open) pause.hide(); finish(); }
-      else if (state === 'finish') { finishT += dt; if (finishT > FINISH_S || (finishT > 1 && (m.ok || p.pressed))) showResults(); }
+      else if (state === 'finish') { finishT += dt; if (finishT > FINISH_S || (finishT > 1 && (m.ok || p.pressed))) afterFinish(); }
       else if (state === 'results' && !pause.open) {
         const next = results.update(dt);
-        if (next) next();
+        // Chi va avanti ferma la tabella com'è: premi e punti si scrivono con quell'ordine.
+        if (!next) { if (!session.earned && !waiting()) record(); return; }
+        const news = outcome.pending && GIRO_OPEN;
+        outcome.frozen = true; record();
+        if (news) results.part(next); else next();
       }
     },
 
     draw(ctx, dt) {
       if (state === 'load') return drawLoading(ctx);
+      if (state === 'replay') return replay.draw(ctx, dt);
       const frame = session.frame(), v = views();
-      renderer.render(frame, v, session.paused ? 0 : dt);
+      const outs = spread() > 1 ? [ctx, ...app.screens.take(spread() - 1)] : [ctx];
+      const voice = session.kind === 'net' && app.voice?.on ? app.voice : null;
+      renderer.setVoice(voice); hud.setVoice(voice);
+      renderer.render(frame, v, session.paused ? 0 : dt, outs);
       hud.setTouch(input.device === 'touch' && !split());
-      if (v.length === 3) hud.drawOverview(ctx, frame, session, SPARE);
-      if (state === 'run' || state === 'finish') hud.draw(ctx, frame, session, v, session.paused ? 0 : dt);
-      else drawDividers(ctx, v.length);
-      if (split() && state === 'run') v.forEach((view) => waitingNote(ctx, frame, view));
-      if (state === 'intro') drawIntro(ctx);
-      else if (state === 'run' && spectating()) drawWatching(ctx, frame, v[0].kartIdx);
-      else if (state === 'run' && myRaceDone() && !split()) banner(ctx, session.race.config.mode === MODE.BATTLE ? `Sei fuori: guardi ${frame.karts[v[0].kartIdx]?.name ?? 'gli altri'}` : 'Arrivato! Aspettiamo gli altri…');
+      outs.forEach((out, s) => {
+        const here = v.filter((view) => (view.screen ?? 0) === s);
+        if (here.length === 3) hud.drawOverview(out, frame, session, SPARE);
+        if (state === 'run' || state === 'finish') hud.draw(out, frame, session, here, session.paused ? 0 : dt, s > 0);
+        else drawDividers(out, here.length);
+        if (session.hurry && state === 'run') notice(out, 'Avanti veloce…');
+        if (split() && state === 'run') here.forEach((view) => waitingNote(out, frame, view));
+      });
+      if (state === 'intro') { if (job.duel) talk.draw(ctx); else drawIntro(ctx); }
+      else if (state === 'run' && spectating()) { if (frame.phase !== PHASE.COUNTDOWN) drawWatching(ctx, frame, v[0].kartIdx); }   // lì in alto c'è il semaforo
+      else if (told() && directed()) { if (myRaceDone() && !mine()[0].finished && t - (outAt[0] ?? t) > OUT_S) drawDirected(ctx); }
+      else if (told()) banner(ctx, mine().every((k) => k.out) ? `Sei fuori: guardi ${frame.karts[v[0].kartIdx]?.name ?? 'gli altri'}` : 'Arrivato! Aspettiamo gli altri…');
       if (state === 'run' && session.notice) notice(ctx, session.notice);
-      if (state === 'run' && !pause.open && input.device === 'touch') drawTouch(ctx, art, input.touch);
+      if (state === 'run' && !pause.open && input.device === 'touch') app.touch.draw(mine()[0], app.voice);
       if (state === 'results') results.draw(ctx);
-      if (pause.open) pause.draw(ctx);
+      if (pause.open) for (const out of outs) pause.draw(out);
     },
   };
+
+  /** Il verso di un pilota, ogni tanto; più piano se è un altro. */
+  function cry(events, frame, dt) {
+    const who = voices?.hear(events, frame, mine().map((k) => k.idx), dt);
+    if (who) audio.sfx(`verso_${who.char}`, { vol: who.local ? 0.55 : 0.3 });
+  }
 
   /** Chi ha già finito, mentre gli altri corrono: lo si dice nel suo riquadro, dopo il cartello d'arrivo. */
   function waitingNote(ctx, frame, view) {
@@ -240,11 +357,13 @@ export function createRaceScreen(app) {
     if (!k?.finished && !k?.out) { doneAt[view.player] = null; return; }
     doneAt[view.player] ??= t;
     if (t - doneAt[view.player] < (k.out ? 3 : 4.6)) return;
-    const text = k.out ? `Sei fuori: guardi ${frame.karts[view.kartIdx]?.name ?? ''}` : `Arrivato ${k.rank}°. Aspettiamo gli altri`;
-    const w = Math.ceil(art.measure(text, { font: 'small' })) + 14, x = view.x + Math.round((view.w - w) / 2), y = view.y + 42;
+    const text = k.out ? directed() ? shotText(director.shot, (i) => frame.karts[i]?.name) : `Sei fuori: guardi ${frame.karts[view.kartIdx]?.name ?? ''}` : `Arrivato ${k.rank}°. Aspettiamo gli altri`;
+    const w = Math.ceil(art.measure(text, { font: 'small' })) + 14, x = view.x + Math.round((view.w - w) / 2), y = view.y + 48;
     chip(ctx, x - 1, y - 1, w + 2, 16, C.ink, 3); chip(ctx, x, y, w, 14, PLAYER_COLORS[view.player], 2);
     art.text(ctx, text, x + w / 2, y + 3, { color: C.ink, shadow: null, align: 'center', font: 'small' });
   }
+  /** C'è una scritta in alto al centro: chi guarda, o chi ha finito e aspetta. */
+  function told() { return state === 'run' && (spectating() || (myRaceDone() && !split())); }
   function banner(ctx, text) {
     const w = Math.ceil(art.measure(text, { font: 'small' })) + 20;
     // In alto, perché sotto ci sono monete, giri e punti; col tocco scende sotto al pulsante di pausa.
@@ -260,7 +379,19 @@ export function createRaceScreen(app) {
   }
 
   function drawWatching(ctx, frame, idx) {
-    banner(ctx, `Stai guardando ${frame.karts[idx]?.name ?? ''}  ← →  Giochi dalla prossima`);
+    if (directed()) { drawDirected(ctx); return; }
+    banner(ctx, `Stai guardando ${frame.karts[idx]?.name ?? ''}   ← → cambia kart   Giochi dalla prossima gara`);
+  }
+
+  /** La regia dell'eliminazione: un cartello col duello del momento e che cosa si può fare. */
+  function drawDirected(ctx) {
+    const text = shotText(director.shot, (i) => session.race.karts[i]?.name ?? '');
+    if (!text || session.hurry) return;
+    const can = `← → cambia kart${mayHurry() ? input.device === 'touch' ? '   Tocca: ai risultati' : `   ${input.device === 'pad' ? padWord('A', input.padKind) : 'Invio'}: ai risultati` : ''}`;
+    const w = Math.max(Math.ceil(art.measure(text, { font: 'small' })), Math.ceil(art.measure(can, { font: 'small' }))) + 24, x = Math.round((W - w) / 2), y = input.device === 'touch' ? 26 : 8;
+    chip(ctx, x, y, w, 28, C.ink, 3); rect(ctx, x + 4, y + 1, w - 8, 2, director.shot.kind === 'taglio' ? C.red : C.yellow);
+    art.text(ctx, text, W / 2, y + 6, { color: C.cream, shadow: null, align: 'center', font: 'small' });
+    art.text(ctx, can, W / 2, y + 17, { color: C.lilac, shadow: null, align: 'center', font: 'small' });
   }
 
   function drawLoading(ctx) {
@@ -282,8 +413,11 @@ export function createRaceScreen(app) {
     const inn = ease.out(t / 0.4) * (1 - ease.out((t - FLYOVER_S + 0.35) / 0.35)), th = themeOf(session.track.id), bar = Math.round(22 * inn);
     rect(ctx, 0, 0, W, bar, C.ink); rect(ctx, 0, H - bar, W, bar, C.ink);
     const name = nameOf(session.track.id), w = Math.ceil(art.measure(name, { font: 'big', scale: 2 })) + 34, x = Math.round(-w + w * inn);
+    // Il titolo dice anche che cosa serve per vincere: sul prato o sulla neve, senza fondo, non si leggerebbe.
+    if (job.title) chip(ctx, x - 4, H - 95, Math.ceil(art.measure(job.title, { font: 'small' })) + 28, 20, C.ink, 3);
     chip(ctx, x - 4, H - 78, w, 40, C.ink, 3); rect(ctx, x, H - 76, w - 8, 3, th.accent);
     art.text(ctx, name, x + 14, H - 69, { color: C.white, shadow: C.plum, font: 'big', scale: 2 });
+    if (job.goals) drawGoals(ctx, art, x + w, H - 58, job.goals);
     if (job.title) art.text(ctx, job.title, x + 14, H - 90, { color: C.cream, shadow: C.ink, font: 'small' });
     if (inn > 0.9) art.text(ctx, input.device === 'touch' ? 'Tocca per saltare' : input.device === 'pad' ? `${padWord('A', input.padKind)} per saltare` : 'Invio per saltare', W - 10, H - 15, { color: C.lilac, shadow: null, align: 'right', font: 'small' });
   }

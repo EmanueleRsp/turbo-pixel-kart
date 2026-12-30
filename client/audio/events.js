@@ -1,15 +1,19 @@
 // Dagli eventi della simulazione ai suoni. Ogni voce: (evento, contesto) → [nome, opzioni] | null.
 // `local`: l'evento riguarda un giocatore di questo schermo. Senza `pos: false` il suono è collocato nello spazio.
-import { SURF } from '/shared/constants.js';
+import { RIVALS, SURF } from '/shared/constants.js';
 import { spatial } from './spatial.js';
+import { hornSound } from './sfx-defs.js';
+import { isHushed, seenHere } from '../game/veil.js';
 
+// I suoni di un rivale vanno per repertorio di mosse, non per chi è.
+const voiceOf = (id) => RIVALS.find((r) => r.id === id)?.voice;
 const only = (name, o) => (e, c) => (c.local ? [name, o] : null);
 const USE = {
   buccia: 'posa', buccia3: 'posa', bomba: 'posa', disco: 'lancio', disco3: 'lancio', cacciatore: 'lancio', cacciatore3: 'lancio',
   corona: 'razzofine', fuoco: 'fuoco', boomerang: 'boomerang', pianta: 'pianta', molla: 'molla', otto: 'otto',
   // Questi hanno già il loro evento dedicato (turbo, stella, fulmine…): un suono solo.
   peperone: null, peperone3: null, peperoneoro: null, stella: null, fulmine: null, razzo: null, inchiostro: null, fantasma: 'fantasma',
-  megafono: null, moneta: null,
+  megafono: null, moneta: null, cassa: 'posa', ampolla: 'lancio', scudo: null, velo: null,
 };
 const HIT = { spin: 'testacoda', tumble: 'capriola', squash: 'schiaccia', zap: 'scossa' };
 const BOOST = { pad: 'freccia', pepper: 'peperoncino', trick: 'turbo1', start: 'scatto', slip: 'scia', spin: null, plant: 'turbo1', mini: null };
@@ -36,12 +40,20 @@ export const MAP = {
   antigravBoost: () => ['antigrav'],
   boxHit: () => ['scatola'],
   itemGot: only('oggetto'),
-  itemUse: (e) => (USE[e.item] ? [USE[e.item]] : null),
+  itemUse: (e) => (USE[e.item] ? [USE[e.item], e.pow ? { rate: 1.18 } : {}] : null),
   itemHit: (e) => [HIT[e.kind] || 'testacoda'],
   blocked: () => ['parato'],
+  rivalCue: (e, c) => [`rivale_${voiceOf(e.id)}`, { global: !!c.kart?.duel?.solo, far: 1.6 }],
+  rivalMove: (e, c) => [`mossa_${voiceOf(e.id)}`, { global: !!c.kart?.duel?.solo, far: 1.4 }],
+  rivalWeak: (e, c) => (e.t > 0 && c.kart?.duel?.solo ? ['debole', { global: true }] : null),
+  rivalHit: () => ['testacoda', { vol: 0.8 }],
   coin: (e, c) => ['moneta', { vol: c.local ? 1 : 0.35 }],
+  powerUp: only('potenza'),
+  letter: () => ['lettera'],
+  crate: (e) => [e.left ? 'rompicassa' : 'tuttelecasse', { rate: 0.9 + e.s * 0.1 }],
+  crystal: (e) => ['cristallo', { rate: 1 + (e.left ? 0 : 0.2) }],
   coinsLost: (e) => (e.n > 0 ? ['perdimonete'] : null),
-  explosion: () => ['esplosione', { far: 1.6 }],
+  explosion: (e) => [e.item === 'instabile' ? 'instabile' : 'esplosione', { far: 1.6 }],
   shellBounce: () => ['rimbalzo'],
   entityGone: () => ['svanisce'],
   lightning: () => ['fulmine', { global: true }],
@@ -51,18 +63,33 @@ export const MAP = {
   bulletStart: () => ['razzoinizio'],
   bulletEnd: () => ['razzofine'],
   horn: () => ['megafono', { far: 1.4 }],
+  honk: (e, c) => [hornSound(c.kart?.horn, c.kart?.char), { far: 1.2 }],
   steal: () => ['fantasma'],
   plantBite: () => ['morso'],
+  crateOn: () => ['cassa'],
+  crateTick: (e, c) => ['ticchettio', { vol: c.local ? 1 : 0.6, rate: 1 + 0.18 * (3 - Math.min(3, e.n ?? 3)) }],
+  crateShake: only('scrollata'),
+  crateOff: () => ['liberato'],
+  shieldOn: () => ['bolla'],
+  shieldPop: () => ['bollascoppia'],
+  shieldEnd: only('bollafine'),
+  cloudOn: () => ['nuvola'],
+  veilOn: (e) => ['velo', e.pow ? { rate: 1.12 } : {}],
+  veilOff: () => ['velofine'],
   lap: only('giro'),
   wrongWay: only('contromano'),
   balloonLost: () => ['palloncino'],
   balloonStolen: () => ['rubato'],
   eliminated: () => ['eliminato'],
+  toy: (e) => ['urto', { vol: 0.5 + 0.4 * (e.pow ?? 0.5), rate: 1.25 + ((e.toy * 7) % 5) / 14 }],
+  ring: (e, c) => (c.local ? ['anello', { vol: 0.55 + 0.08 * (e.s ?? 0), rate: 1 + 0.12 * (e.s ?? 0) }] : null),
+  trackWarn: () => ['preavviso', { global: true }],
+  trackChange: () => ['cambio', { global: true }],
   redWarning: (e, c) => (c.local ? ['pericolo', { rate: near(e.dist) }] : null),
   blueWarning: (e, c) => (c.local ? ['pericoloblu', { rate: near(e.dist) }] : null),
 };
-/** Eventi senza un suono proprio: li gestiscono la musica o il HUD. */
-export const SILENT = ['finalLap', 'finish', 'raceOver'];
+/** Eventi senza un suono proprio: li gestiscono la musica, il HUD o la schermata (nei varchi: si parte, si sceglie o è chiuso). */
+export const SILENT = ['itemSwap', 'finalLap', 'finish', 'lateFinish', 'raceOver', 'portal', 'door'];
 
 // `pow` è la velocità d'impatto in unità/s oppure, se piccola, già una frazione.
 function loud(pow) {
@@ -72,12 +99,13 @@ function loud(pow) {
 }
 const near = (d) => 1 + 0.35 * (1 - Math.min(1, Math.max(0, (d ?? 400) / 600)));
 
-/** Traduce un evento in {name, vol, pan, rate} oppure null. */
-export function soundFor(e, { karts, localIdxs, theme }) {
+/** Traduce un evento in {name, vol, pan, rate} oppure null. `seats`: chi gioca qui (nessuno, se si guarda soltanto). */
+export function soundFor(e, { karts, localIdxs, seats = localIdxs, theme }) {
   const make = MAP[e.type];
-  if (!make) return null;
-  const local = localIdxs.includes(e.k);
-  const r = make(e, { local, theme });
+  const robbed = e.type === 'steal' && localIdxs.includes(e.from);   // chi è derubato lo sente sempre, ma non da dove
+  if (!make || (isHushed(e) && !robbed && !seenHere(karts, seats, karts[e.k]))) return null;   // chi non lo vede non lo sente passare
+  const local = robbed || localIdxs.includes(e.k);
+  const r = make(e, { local, theme, kart: karts[e.k] });
   if (!r) return null;
   const [name, o = {}] = r;
   const base = o.vol ?? 1, rate = o.rate ?? 1;

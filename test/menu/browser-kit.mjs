@@ -1,8 +1,10 @@
 // Attrezzi comuni alle prove nel browser: server, pagina, gamepad finti e gara portata in fondo passo per passo.
+import { SAVE_BASE } from '../own.js';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch } from '../../tools/shot.mjs';
+import { oldNames } from '../comuni/testi.js';
 
 export const root = new URL('../../', import.meta.url).pathname;
 
@@ -26,20 +28,40 @@ function installPads() {
   };
 }
 
-export async function openGame({ port, out, save = null, viewport = { width: 960, height: 540 }, context = {}, args }) {
+/** Racconta alla prova ogni testo scritto a schermo, una volta sola: così un nome di prima si trova anche quando la frase nasce a pezzi. */
+function listenText() {
+  const said = new Set();
+  setInterval(() => {
+    const art = globalThis.tpk?.app?.art;
+    if (!art || art.heard) return;
+    const { text } = art;
+    art.heard = true;
+    art.text = (ctx, str, ...rest) => { if (!said.has(str)) { said.add(str); globalThis.scritto(String(str)); } return text(ctx, str, ...rest); };
+  }, 20);
+}
+
+/**
+ * `PORTA` nell'ambiente vince sulla porta della prova: serve quando più copie provano insieme. `listen: false`: niente ascolto dei testi, dove la
+ * prova riguarda l'audio: ogni risposta alla pagina vale per il browser come un gesto di chi gioca.
+ */
+export async function openGame({ port: usual, out, save = null, viewport = { width: 960, height: 540 }, context = {}, args, listen = true, browser: how }) {
+  const port = Number(process.env.PORTA) || usual;
   mkdirSync(out, { recursive: true });
   const server = spawn(process.execPath, [join(root, 'tools/static.mjs'), String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((r) => server.stdout.once('data', r));
-  const browser = await launch(args), problems = [];
+  const browser = await launch(args, how), problems = [];
   const page = await (await browser.newContext({ viewport, ...context })).newPage();
   page.on('pageerror', (e) => problems.push(e.stack || e.message));
-  page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/AudioContext was not allowed/.test(m.text())) problems.push(`${m.type()}: ${m.text()}`); });
+  // Il server delle prove dà solo i file: il filo con la rete locale non c'è, e il gioco ne fa a meno.
+  page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/AudioContext was not allowed|\/rete' failed/.test(m.text())) problems.push(`${m.type()}: ${m.text()}`); });
+  if (listen) await page.exposeFunction('scritto', (s) => { for (const why of oldNames(s)) problems.push(`nome di prima a schermo: ${why}, in «${s}»`); });
   await page.addInitScript(installPads);
-  if (save) await page.addInitScript((s) => { if (!localStorage.getItem('turbo-pixel-kart:v1')) localStorage.setItem('turbo-pixel-kart:v1', s); }, JSON.stringify(save));
+  if (listen) await page.addInitScript(listenText);
+  if (save) await page.addInitScript(([s, key]) => { if (!localStorage.getItem(key)) localStorage.setItem(key, s); }, [JSON.stringify(save), `${SAVE_BASE}:v1`]);
   await page.goto(`http://127.0.0.1:${port}/`);
 
   const g = {
-    page, problems,
+    page, problems, url: `http://127.0.0.1:${port}/`,
     at: () => page.evaluate(() => (tpk.screen === 'race' ? `race:${tpk.current.state}` : tpk.screen)),
     async until(want, ms = 45000) {
       await page.waitForFunction((w) => globalThis.tpk && (tpk.screen === 'race' ? `race:${tpk.current.state}` : tpk.screen) === w, want, { timeout: ms }).catch(async () => { throw new Error(`attesa ${want}, si è su ${await g.at()}`); });
@@ -48,8 +70,18 @@ export async function openGame({ port, out, save = null, viewport = { width: 960
     /** Dal titolo al menu: mentre carica la gara dimostrativa una pressione breve può cadere in un fotogramma lungo, quindi si insiste. */
     async begin(press) {
       await g.until('title', 60000);
-      for (let i = 0; i < 20 && (await g.at()) !== 'main'; i++) { await press(); await page.waitForTimeout(700); }
+      for (let i = 0; i < 20 && (await g.at()) !== 'main'; i++) {
+        await press();
+        // Un salvataggio di prima trova le novità della versione: qui si saltano.
+        if ((await g.at()) === 'news') await page.evaluate(() => tpk.current.skip());
+        // Si ripreme solo se la schermata è rimasta ferma: a computer carico la seconda pressione cadrebbe già nel menu.
+        await page.waitForFunction(() => tpk.screen === 'main', null, { timeout: 3000 }).catch(() => {});
+      }
       await g.until('main');
+      // A chi comincia da zero il menu propone le lezioni: qui si va oltre.
+      await page.evaluate(() => tpk.current.invite?.skip());
+      // Le prove contano le voci da «Un giocatore», qualunque cosa ci sia sopra.
+      await page.evaluate(() => tpk.current.enter({ sel: 'solo' }));
     },
     wait: (ms) => page.waitForTimeout(ms),
     async key(...codes) { for (const c of codes) { await page.keyboard.press(c, { delay: 50 }); await page.waitForTimeout(110); } },

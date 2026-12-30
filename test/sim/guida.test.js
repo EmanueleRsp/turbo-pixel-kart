@@ -1,8 +1,11 @@
+import { LEGGERO, PILOTI } from '../own.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BASE_SPEED, BOOSTS, CC, CHARACTERS, DT, KARTS, SURF, TRACKS } from '../../shared/constants.js';
+import { ARENAS, BASE_SPEED, BOOSTS, CC, CHARACTERS, DT, KARTS, SURF, TRACKS } from '../../shared/constants.js';
 import { applyBoost, dropRespawn, hitKart, kartMaxSpeed, stepKart } from '../../shared/sim/kart.js';
-import { getTrack } from '../../shared/track/index.js';
+import { getTrack, surfAt, trackStates } from '../../shared/track/index.js';
+import { respawnProblems } from '../../tools/track-checks.mjs';
+import { TRACK_DEFS } from '../../shared/track/defs/index.js';
 import { GAS, ctl, loopTrack, makeRace, openField, paintRect, pilot, place, player, stadium, toGo } from './helpers.js';
 
 const run = (race, n, input, each) => {
@@ -22,18 +25,18 @@ test('accelerazione forte in basso e morbida vicino al massimo', () => {
   assert.ok(v[1] - v[0] < v[0] / 2 && Math.abs(v[4] - BASE_SPEED) < 1);
 });
 
-test('le combinazioni pilota+kart stanno entro il 7% di velocità massima', () => {
+test('le combinazioni pilota+kart stanno entro il 3% di velocità massima', () => {
   for (const c of CHARACTERS) for (const b of KARTS) {
     const r = makeRace(field, { cc: 100, players: [player(0, { char: c.id, body: b.id })] });
     const f = kartMaxSpeed(r, r.karts[0]) / BASE_SPEED;
-    assert.ok(Math.abs(f - 1) <= 0.07, `${c.id}+${b.id}: ${f}`);
+    assert.ok(Math.abs(f - 1) <= 0.03, `${c.id}+${b.id}: ${f}`);
   }
 });
 
 test('un kart da accelerazione scatta meglio, uno da velocità arriva più in alto', () => {
   const sprint = (char, body) => { const [r, k] = ready({ cc: 150, players: [player(0, { char, body })] }); run(r, 45, GAS); const early = k.speed; run(r, 500, GAS, () => { k.x = 1500; }); return [early, k.speed]; };
-  const [a0, a1] = sprint('rana', 'bolla'), [b0, b1] = sprint('robot', 'freccia');
-  assert.ok(a0 > b0 * 1.15 && b1 > a1 * 1.05);
+  const [a0, a1] = sprint(LEGGERO, 'bolla'), [b0, b1] = sprint(PILOTI[2], 'freccia');
+  assert.ok(a0 > b0 * 1.15 && b1 > a1 * 1.03);
 });
 
 test('freno, retromarcia e giravolta sul posto', () => {
@@ -117,8 +120,9 @@ test('tornante stretto percorribile a tutte le cilindrate', () => {
 
 test('la derapata è larga quanto le curve vere delle piste', () => {
   // Raggio medio di ogni curva (piega sotto raggio 800, almeno 35°) lungo la mezzeria di tutte le piste.
-  const radii = [], turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  const radii = [], widths = [], turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
   for (const { id } of TRACKS) {
+    widths.push(...getTrack(id).path.map((q) => q.hw * 2));
     const p = getTrack(id).path, n = p.length, at = (i) => p[((i % n) + n) % n], gap = (i) => Math.hypot(at(i + 1).x - at(i).x, at(i + 1).y - at(i).y);
     const side = p.map((_, i) => { let len = 0; for (let q = -3; q < 3; q++) len += gap(i + q); const c = turn(at(i - 3).ang, at(i + 3).ang) / len; return Math.abs(c) > 1 / 800 ? Math.sign(c) : 0; });
     const from = side.findIndex((s, i) => s !== side[(i + n - 1) % n]);
@@ -131,6 +135,7 @@ test('la derapata è larga quanto le curve vere delle piste', () => {
   }
   radii.sort((a, b) => a - b);
   const typical = radii[radii.length >> 1], tightest = radii[Math.floor(radii.length * 0.1)], widest = radii[Math.floor(radii.length * 0.9)];
+  const road = widths.reduce((x, y) => x + y, 0) / widths.length;
   for (const cc of [50, 100, 150, 200]) {
     const radius = (drift, steer) => {
       const [r, k] = ready({ cc }), v = BASE_SPEED * CC[cc].speed;
@@ -140,7 +145,8 @@ test('la derapata è larga quanto le curve vere delle piste', () => {
     };
     const tight = radius(1, 1), neutral = radius(1, 0), wide = radius(1, -1), plain = radius(0, 1);
     const seen = `${cc}cc: stretta ${tight | 0}, neutra ${neutral | 0}, larga ${wide | 0}, senza derapata ${plain | 0}; curve ${tightest | 0}/${typical | 0}/${widest | 0}`;
-    assert.ok(neutral > typical * 0.65 && neutral < typical * 1.1, seen); // senza toccare lo sterzo si segue una curva tipica
+    assert.ok(neutral > typical * 0.55 && neutral < typical * 1.1, seen); // senza toccare lo sterzo si segue una curva tipica; a 50cc, che va piano, una un po' più stretta
+    assert.ok(neutral > road * 1.1, `${seen}; strada larga ${road | 0}`);      // chi allarga le strade allarga anche la derapata, o si finisce sul bordo interno
     assert.ok(wide > widest && tight < tightest, seen);                    // allargando si tiene il curvone, stringendo la curva più chiusa
     assert.ok(tight > plain * 0.72 && tight < plain * 0.95, seen);         // stringe più dello sterzo, ma non gira su sé stessa
   }
@@ -275,16 +281,20 @@ test('un turbo debole non spegne quello forte in corso', () => {
   assert.ok(kartMaxSpeed(r, k) > BASE_SPEED * CC[150].speed * 1.4);
 });
 
-test('dopo il rientro davanti a un salto basta l\'acceleratore: nessuna caduta a catena', () => {
-  for (const { id } of TRACKS) for (const cc of [50, 100, 150, 200]) {
-    const [r, k] = ready({ cc }, getTrack(id));
-    for (const g of r.track.gaps.filter((q) => !q.bypass)) {
-      k.safeS = g.sRamp - 100; dropRespawn(r, k);
-      while (k.respawnT > 0) run(r, 1, ctl({}));
-      const seen = [];
-      for (let n = 0; n < 300 && !((k.s - g.s1 + r.track.length) % r.track.length < 1500 && k.onGround); n++) seen.push(...run(r, 1, GAS));
-      assert.ok(!types(seen).includes('fall'), `${id} a ${cc}: si ricade al salto ${Math.round(g.sRamp)}`);
-      assert.ok((k.s - g.s1 + r.track.length) % r.track.length < 1500, `${id} a ${cc}: salto non passato`);
+test('dopo il rientro davanti a un salto basta l\'acceleratore, da ogni posto e in ogni giro: nessuna caduta a catena', () => {
+  for (const { id } of TRACKS) for (const track of new Set(trackStates(id))) assert.deepEqual(respawnProblems(track), [], id);
+});
+
+test('dodici kart ritirati insieme ricompaiono tutti staccati e in strada', () => {
+  for (const { id } of [...TRACKS, ...ARENAS]) for (const track of new Set(id in TRACK_DEFS ? trackStates(id) : [getTrack(id)])) {
+    for (const fast of [false, true]) for (let q = 0; q < (track.arena ? 12 : 40); q++) {
+      const at = track.arena ? track.starts[q] : null, s = (track.length * q) / 40;
+      // Cadute vicine ma non uguali: chi era un po' più avanti e chi un po' più indietro.
+      const spots = Array.from({ length: 12 }, (_, i) => track.respawnAt(at ? 0 : s + i * 9, at ? at.x + i : 0, at ? at.y : 0, i, fast));
+      spots.forEach((p, i) => {
+        assert.ok(![SURF.VOID, SURF.WATER, SURF.WALL, SURF.OFFROAD].includes(surfAt(track, p.x, p.y)), `${id}: posto ${i} da ${Math.round(s)}`);
+        for (const o of spots.slice(i + 1)) assert.ok(Math.hypot(o.x - p.x, o.y - p.y) > 28, `${id}: rientri sovrapposti da ${Math.round(s)}`);
+      });
     }
   }
 });

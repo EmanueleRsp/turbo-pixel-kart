@@ -15,6 +15,7 @@ export function createTransition() {
   }
   return {
     get blocking() { return phase === 'out'; },
+    get busy() { return !!phase; },
     start(fn, instant = false) {
       if (phase === 'out') { action = fn; return; }   // vince l'ultima richiesta
       action = fn; t = 0; phase = 'out';
@@ -35,10 +36,11 @@ export function createToasts({ art }) {
   return {
     show(text) { list = [...list.filter((m) => m.text !== text), { text, t: 0 }].slice(-3); },
     draw(ctx, dt) {
+      // In basso, sulla riga dei tasti: in alto coprirebbero la prima voce dei menu e i tempi dell'arrivo.
       list.forEach((m, i) => {
         m.t += dt;
         const k = ease.out(m.t / 0.2) * (1 - ease.out((m.t - 2.6) / 0.25)), w = Math.ceil(art.measure(m.text, { font: 'small' })) + 22;
-        const y = Math.round(-20 + 50 * k) + i * 20, x = Math.round((W - w) / 2);
+        const y = Math.round(H + 2 - 21 * k) - (list.length - 1 - i) * 20, x = Math.round((W - w) / 2);
         chip(ctx, x - 1, y - 1, w + 2, 19, C.ink, 3); chip(ctx, x, y, w, 17, C.cream, 2);
         art.text(ctx, m.text, W / 2, y + 5, { color: C.ink, shadow: null, align: 'center', font: 'small' });
       });

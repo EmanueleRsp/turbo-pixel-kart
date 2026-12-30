@@ -7,7 +7,7 @@ import { CYCLE, FOG_LEVELS } from './palette.js';
 import { SURF, CELL, GRID } from '/shared/constants.js';
 
 const SHADES = [0.72, 0.86, 1];
-const THICK = { barrier: 9, rock: 12, ice: 11, wood: 8, neon: 5, fence: 0 };
+const THICK = { barrier: 9, rock: 12, ice: 11, wood: 8, neon: 5, gate: 8, roadblock: 7, fence: 0 };
 const MAX_LEN = 56;                    // oltre, il gradino di nebbia lungo una parete si vedrebbe
 const V = new Float32Array(60);
 
@@ -139,14 +139,20 @@ export function drawWalls(segs, cam, W, fog, pal, kart, kartDist) {
 
 export const rampHeight = (r) => (r.kind === 'glide' ? Math.min(20, r.l * 0.4) : Math.min(15, r.l * 0.33));
 
+/** Le ali dipinte sulla rampa di planata, tre penne per lato: 1 dentro, 2 sul contorno. `a` va da 0 al centro a 1 al bordo, dove il kart che si guida non le copre; `y` da 0 in cima a 1. */
+const FEATHERS = [[0.16, 0.36, 0.88], [0.42, 0.6, 0.7], [0.66, 0.84, 0.52]];
+const inWing = (a, y, m, n) => FEATHERS.some(([y0, y1, tip]) => y > y0 - n && y < y1 + n && a > 0.16 - m && a < tip + m - (y - y0) * 0.35);
+const wingAt = (a, y, w, l) => (inWing(a, y, 0, 0) ? 1 : inWing(a, y, 2.5 / w, 1.2 / l) ? 2 : 0);
+
 export function prepareRamps(track) {
   return (track.ramps || []).map((r) => {
     const w = Math.max(8, Math.round(r.w / 2)), l = Math.max(6, Math.round(r.l / 2)), idx = new Uint8Array(w * l);
-    const base = r.kind === 'glide' ? CYCLE.glide : CYCLE.ramp;
+    const wings = r.kind === 'glide', base = wings ? CYCLE.glide : CYCLE.ramp;
     for (let y = 0; y < l; y++) {
       for (let x = 0; x < w; x++) {
         const a = Math.abs(x + 0.5 - w / 2) * 2, f = (l - y) * 2, rim = Math.min(x, w - 1 - x, y, l - 1 - y);
-        idx[y * w + x] = rim < 1 ? 0 : base + (((Math.floor((f + (a % 40)) / 5) % 8) + 8) % 8);
+        const mark = wings && wingAt(a / r.w * 2, (y + 0.5) / l, w, l);
+        idx[y * w + x] = rim < 1 || mark === 1 ? 0 : mark ? 1 : base + (((Math.floor((f + (a % 40)) / 5) % 8) + 8) % 8);
       }
     }
     return { r, h: rampHeight(r), idx, tex: { w, h: l, px: new Uint32Array(w * l) }, c: Math.cos(r.ang), s: Math.sin(r.ang) };
@@ -168,8 +174,8 @@ export function drawRamps(ramps, cam, W, fog, pal) {
     if (f < -r.l || f > fog.end) continue;
     if (Math.abs(lateral(r.x, r.y)) - r.w / 2 > (f + r.l) * (W / 2 / cam.focal)) continue;
     const fl = fogLevel(Math.max(1, f), fog), map = pal.map, o = fl * 256, fogF = Math.round((fl / (FOG_LEVELS - 1)) * pal.maxFog);
-    const edge = mix(0xfff4f4f4, pal.fog, fogF), body = mix(r.kind === 'glide' ? 0xff4a5a1c : 0xff7a3a20, pal.fog, fogF), low = mix(shade(r.kind === 'glide' ? 0xff4a5a1c : 0xff7a3a20, 0.65), pal.fog, fogF);
-    for (let i = 0; i < idx.length; i++) tex.px[i] = idx[i] ? map[o + idx[i]] : edge;
+    const edge = mix(0xfff4f4f4, pal.fog, fogF), body = mix(0xff7a3a20, pal.fog, fogF), low = mix(shade(0xff7a3a20, 0.65), pal.fog, fogF);
+    for (let i = 0; i < idx.length; i++) tex.px[i] = idx[i] > 1 ? map[o + idx[i]] : idx[i] ? low : edge;
     const hl = r.l / 2, hw = r.w / 2, P = (a, b) => [r.x + c * a - s * b, r.y + s * a + c * b];
     const nl = P(-hl, -hw), nr = P(-hl, hw), fL = P(hl, -hw), fr = P(hl, hw), vh = tex.h - 0.01, uw = tex.w - 0.01;
     // fronte alto (si vede tornando indietro) e fianchi
@@ -181,6 +187,23 @@ export function drawRamps(ramps, cam, W, fog, pal) {
     }
     quad(nl[0], nl[1], 0.2, 0, vh, nr[0], nr[1], 0.2, uw, vh, fr[0], fr[1], h, uw, 0, fL[0], fL[1], h, 0, 0);
     drawPoly(V, 4, tex, 0);
+  }
+}
+
+const RIM_W = 6;                       // mezza larghezza del nastro attorno a un buco
+/** Nastro a strisce sul bordo dei buchi nuovi: lungo i due lati e di traverso, prima e dopo il vuoto. */
+export function drawRims(holes, rim, cam, W, fog, pal) {
+  for (const { edges: [l, r] } of holes) {
+    const f = forward((l[0][0] + r[0][0]) / 2, (l[0][1] + r[0][1]) / 2);
+    if (f < -200 || f > 900) continue;
+    const tex = shadedTex(rim, cam.focal / Math.max(20, f) / 2, 2, fogLevel(Math.max(1, f) * 0.6, fog), pal.fog, pal.maxFog), tw = tex.w - 0.01, th = tex.h - 0.01;
+    const across = (i) => [0, 1, 2, 3].map((j) => [0, 1].map((c) => l[i][c] + ((r[i][c] - l[i][c]) * j) / 3));
+    for (const line of [l, r, across(0), across(l.length - 1)]) for (let i = 1; i < line.length; i++) {
+      const [ax, ay] = line[i - 1], [bx, by] = line[i], m = Math.hypot(bx - ax, by - ay) || 1, nx = (-(by - ay) / m) * RIM_W, ny = ((bx - ax) / m) * RIM_W;
+      if (Math.abs(lateral(ax, ay)) - 60 > (Math.max(0, forward(ax, ay)) + 60) * (W / 2 / cam.focal)) continue;
+      quad(ax - nx, ay - ny, 0, 0, 0, bx - nx, by - ny, 0, tw, 0, bx + nx, by + ny, 0, tw, th, ax + nx, ay + ny, 0, 0, th);
+      drawPoly(V, 4, tex, 0);
+    }
   }
 }
 

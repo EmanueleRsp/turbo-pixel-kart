@@ -3,8 +3,10 @@ import { Model, bake, render, FRONT_LIGHT } from './solid.js';
 import { trim } from './pix.js';
 import { NATURE } from './scenery-nature.js';
 import { MADE } from './scenery-made.js';
+import { BUSSOLA } from './scenery-bussola.js';
+import { LANDS } from './scenery-lands.js';
 
-const ALL = { ...NATURE, ...MADE };
+const ALL = { ...NATURE, ...MADE, ...BUSSOLA, ...LANDS };
 export const SCENERY_KINDS = Object.keys(ALL);
 export function buildScenery(kind) {
   const d = ALL[kind] || ALL.cespuglio, m = new Model().group('obj', [0, 0, 0]);

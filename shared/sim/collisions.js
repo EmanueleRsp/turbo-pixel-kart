@@ -1,7 +1,9 @@
 // Interazioni del kart con gli altri kart (urti, scia) e con gli ostacoli mobili della pista.
 import { KART_R, MODE } from '../constants.js';
 import { hazardState } from '../track/index.js';
-import { applyBoost, hitKart, isUntouchable, kartMass, kartMaxSpeed, kartRadius, sweepKart } from './kart.js';
+import { inTruce, passThrough, shoveOf } from './truce.js';
+import { mates } from './teams.js';
+import { absorbHit, applyBoost, hitKart, isUntouchable, kartMass, kartMaxSpeed, kartRadius, sweepKart } from './kart.js';
 
 const present = (k) => !k.out && k.respawnT === 0;
 const tangible = (k) => present(k) && k.ghostT === 0;
@@ -20,9 +22,33 @@ export function collideKarts(race) {
       const d = Math.sqrt(d2);
       // Coincidenti (due ricomparse nello stesso punto): si separano di lato, sempre nello stesso verso.
       const nx = d > 1e-6 ? dx / d : -Math.sin(a.ang), ny = d > 1e-6 ? dy / d : Math.cos(a.ang);
-      touch(race, a, b);
-      push(race, a, b, nx, ny, R - d);
+      if (!mates(a, b)) touch(race, a, b);
+      if (passThrough(race, a, b)) drift(race, a, b, nx, ny, R - d);
+      else push(race, a, b, nx, ny, R - d);
     }
+  }
+}
+
+const PART = 1.2; // unità per tick
+/** In tregua ci si attraversa: solo uno scostamento lento, perché alla fine non ci si ritrovi uno dentro l'altro. */
+function drift(race, a, b, nx, ny, depth) {
+  const d = Math.min(PART, depth / 2);
+  sweepKart(race, a, -nx * d, -ny * d, false);
+  sweepKart(race, b, nx * d, ny * d, false);
+}
+
+/**
+ * Lo stesso scostamento per il solo `k`: serve in rete a chi prevede il proprio kart, o a ogni istantanea si troverebbe spostato di lato.
+ * `poseOf(o)`: dov'è l'altro in quel tick.
+ */
+export function driftAside(race, k, poseOf) {
+  if (!tangible(k)) return;
+  for (const o of race.karts) {
+    if (o === k || !tangible(o) || !passThrough(race, k, o)) continue;
+    const p = poseOf(o), dx = p.x - k.x, dy = p.y - k.y, R = kartRadius(k) + kartRadius(o), d = Math.hypot(dx, dy);
+    if (d >= R || d < 1e-6 || Math.abs(k.z - p.z) > 18) continue;
+    const m = Math.min(PART, (R - d) / 2);
+    sweepKart(race, k, (-dx / d) * m, (-dy / d) * m, false);
   }
 }
 
@@ -31,10 +57,10 @@ function push(race, a, b, nx, ny, depth) {
   const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
   if (rel < 0) {
     // Una spintarella fissa oltre all'urto elastico: anche una sportellata lenta si deve sentire.
-    const j = (-rel * 1.55 + 34) / sum;
+    const soft = shoveOf(race), j = (soft * (-rel * 1.55 + 34)) / sum;
     a.vx -= nx * j * ia; a.vy -= ny * j * ia;
     b.vx += nx * j * ib; b.vy += ny * j * ib;
-    if (-rel > 18) race.emit('bump', { k: a.idx, k2: b.idx, pow: Math.min(1, -rel / 260) });
+    if (-rel > 18) race.emit('bump', { k: a.idx, k2: b.idx, pow: Math.min(1, (soft * -rel) / 260) });
     if (a.antigrav && b.antigrav && -rel > 8) antigravSpin(race, a, b);
   }
   sweepKart(race, a, -nx * depth * (ia / sum), -ny * depth * (ia / sum), false);
@@ -49,17 +75,22 @@ function antigravSpin(race, a, b) {
   if (fresh(b)) applyBoost(race, b, 'spin');
 }
 
-/** Contatti che fanno danno: grande contro piccolo e, in battaglia, il peperoncino addosso. */
+/** Contatti che fanno danno: grande contro piccolo, la bolla scudo e, in battaglia, il peperoncino addosso. */
 function touch(race, a, b) {
   for (const [k, foe] of [[a, b], [b, a]]) {
-    if (k.spinT > 0 || k.finished) continue;
-    if (foe.shrinkT > 0 && k.shrinkT === 0) hitKart(race, foe, 'squash', { by: k.idx });
-    else if (race.config.mode === MODE.BATTLE && k.boostKind === 'pepper' && k.boostT > 0) hitKart(race, foe, 'spin', { by: k.idx, item: 'peperone' });
+    if (k.spinT > 0 || k.finished || inTruce(race, k)) continue;
+    if (foe.shrinkT > 0 && k.shrinkT === 0) hitKart(race, foe, 'squash', { by: k.idx, touch: true });
+    else if (race.config.mode === MODE.BATTLE && k.boostKind === 'pepper' && k.boostT > 0) hitKart(race, foe, 'spin', { by: k.idx, item: 'peperone', touch: true });
+    if (k.shieldT > 0 && !isUntouchable(foe) && !(k.starT > 0 || k.bulletT > 0)) { // con stella e razzo la bolla non si spreca
+      hitKart(race, foe, 'spin', { by: k.idx, item: 'scudo', touch: true });
+      absorbHit(race, k, foe.idx);
+    }
   }
 }
 
 // --- Scia -----------------------------------------------------------------------------------------------------------
-const SLIP_DIST = 170, SLIP_NEAR = 26, SLIP_TICKS = 72;
+const SLIP_DIST = 170, SLIP_NEAR = 26;
+export const SLIP_TICKS = 72;
 
 export function stepSlipstream(race) {
   if (race.config.mode === MODE.BATTLE) return;

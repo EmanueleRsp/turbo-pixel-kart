@@ -1,13 +1,15 @@
-import { CHARACTERS, KARTS, MODE, PHASE } from '../../shared/constants.js';
+import { CHARACTERS, FREE_KARTS, MODE, PHASE } from '../../shared/constants.js';
 import { createRace } from '../../shared/sim/race.js';
 import { initBot, thinkBot } from '../../shared/sim/ai.js';
+
+export const gridOf = ({ n = 12, skill = 0.8, humans = 0 } = {}) => Array.from({ length: n }, (_, i) => ({
+  id: `p${i}`, name: `P${i}`, char: CHARACTERS[i % CHARACTERS.length].id, body: FREE_KARTS[(i * 5 + (i >> 3)) % FREE_KARTS.length].id, bot: i >= humans, skill,
+}));
 
 export function makeRace({ track = 'prato', mode = MODE.RACE, cc = 150, seed = 1, n = 12, skill = 0.8, humans = 0, laps, ...rest } = {}) {
   return createRace({
     trackId: track, mode, cc, seed, laps, items: true, ...rest,
-    players: Array.from({ length: n }, (_, i) => ({
-      id: `p${i}`, name: `P${i}`, char: CHARACTERS[i % CHARACTERS.length].id, body: KARTS[(i * 5 + (i >> 3)) % KARTS.length].id, bot: i >= humans, skill,
-    })),
+    players: gridOf({ n, skill, humans }),
   });
 }
 

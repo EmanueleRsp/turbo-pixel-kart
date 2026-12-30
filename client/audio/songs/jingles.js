@@ -27,6 +27,18 @@ export const JINGLES = {
     chords: 'G C | D G', lead: 'l16 g b >d g c8 e8 c8 d8 c8< g8 | >d f+ a f+ d8< a8 b4 r4',
     counter: 'auto', bass: 'R-..8-..R-..8-..', comp: 'x...x...x...X---', beat: 'rush', fill: 'stop',
   }),
+  premio: one('premio', { bpm: 150, tonic: 'G', shift: -2 }, {
+    chords: 'G C | D G', lead: 'l8 g b >d< b >c4 e4< | >d< a f+ a b4 g4',
+    counter: 'auto', bass: 'R-..R-..R-..R-..', comp: 'x...x...x...X---', beat: 'popLight', fill: 'stop',
+  }),
+  tesoro: one('tesoro', { bpm: 132, tonic: 'D', extra: ['Bb', 'C'], shift: -2 }, {
+    chords: 'D | Bb C | D', lead: 'l8 d16 d16 d f+ a >d4< a4 | b-4 >d4 c4 e4< | >d2.< r4',
+    counter: 'auto', arp: '0123210101232101', bass: 'R-..R-..5-..8-..', comp: 'X-..x-..X-..x-..', beat: 'march', fill: 'stop', crash: true,
+  }),
+  varco: one('varco', { bpm: 116, tonic: 'G', echo: 0.36, inst: { ...inst, lead: 'glass', arp: 'bell', comp: 'pad' } }, {
+    chords: 'C D | G', lead: 'l8 c16 e16 g16 >c16< e g d16 f+16 a16 >d16< f+ a | b4 g4 >d4< r4',
+    counter: 'auto', arp: '0123012301230123', bass: 'R---R---R---R---', comp: 'X-------X-------', beat: 'soft', crash: true,
+  }),
 };
 /** Nomi alternativi accettati da audio.jingle(). */
 export const JINGLE_ALIAS = {

@@ -3,14 +3,15 @@ import { CELL, GRID } from '../../constants.js';
 import { angleDiff, clamp } from '../../math.js';
 import { cruiseSpeed, isUntouchable } from '../kart.js';
 import { hazardState } from '../../track/index.js';
+import { mates } from '../teams.js';
 import { unstick } from './drive.js';
 import { pilotOf } from './persona.js';
+import { aimsAt, armed, sees, watch } from './sight.js';
 import { aimAt } from './wheel.js';
 
 const PLAN = 24;            // tick tra due decisioni
 const SIGHT = 620;          // oltre questa distanza un avversario interessa poco
 const CLEAR = 21;           // spazio minimo ai lati per tagliare in linea retta
-const ARMED = new Set(['disco', 'cacciatore', 'bomba', 'fuoco', 'boomerang', 'peperone', 'peperone3', 'stella', 'disco3', 'cacciatore3', 'pianta', 'molla', 'megafono', 'buccia3']);
 
 const aim = { steer: 0, turn: 0, err: 0, need: 0 };
 
@@ -88,16 +89,28 @@ const WAY_TICKS = 26;                                // per quanto vale un punto
 const SPOT = 80, SPOT_TICKS = 95, ROAM_TICKS = 110; // raggio del «fazzoletto», pazienza e durata dell'uscita
 const TURN = 1.9;                                    // imbardata raggiunta davvero a bassa velocità (rad/s)
 const slotFree = (k) => !k.items[0] || !k.items[1];
-const armed = (k) => k.starT > 0 || k.pepperT > 0 || !!k.orbit || (!!k.items[0] && !(k.roulette[0] > 0) && ARMED.has(k.items[0].id));
 
+const HELP = 420;           // entro questa distanza da un compagno in difficoltà chi lo minaccia diventa la preda
+/** Quanto conviene un avversario alla squadra: si aiuta chi sta per uscire e non si va in quattro sullo stesso. */
+function teamwork(race, k, o) {
+  let s = 0;
+  for (const m of race.karts) {
+    if (!mates(m, k) || m.out) continue;
+    if (m.bot && m.ai.foe === o.idx) s += 90;
+    if (m.balloons <= 2 && o.ai?.foe !== k.idx && dist(o, m) < 260 && dist(m, k) < HELP) s -= 130;
+  }
+  return s;
+}
 function pickFoe(race, k) {
   let best = -1, score = Infinity;
   for (const o of race.karts) {
-    if (o === k || o.out || o.respawnT > 0 || o.ghostT > 0) continue;
+    if (o === k || mates(o, k) || o.out || o.respawnT > 0 || o.ghostT > 0 || !sees(k, o)) continue;
     let s = dist(o, k) * (1 + 0.35 * Math.abs(angleDiff(Math.atan2(o.y - k.y, o.x - k.x), k.ang)) / Math.PI);
     if (o.starT > 0) s += 900;
+    if (o.shieldT > 0 && !(k.shieldT > 0)) s += 300;
     if (isUntouchable(o)) s += 200;
     s -= (5 - o.balloons) * 25 * pilotOf(k).aggr;           // chi è quasi fuori fa gola
+    if (k.team !== null) s += teamwork(race, k, o);
     if (o.idx === k.ai.foe) s -= 90;                        // non si cambia preda a ogni passo
     if (s < score) { score = s; best = o.idx; }
   }
@@ -110,7 +123,11 @@ function pickBox(race, k) {
     if (race.boxes[i] < 0) continue;
     const d = dist(b, k), ang = Math.abs(angleDiff(Math.atan2(b.y - k.y, b.x - k.x), k.ang));
     let s = d + ang * 70 + Math.max(0, back * 330 - d) + (back > 0.3 && d < 150 ? 260 : 0); // non si aspetta sul posto
-    for (const o of race.karts) if (o !== k && !o.out && dist(o, b) < d * 0.7) s += 60; // ci arriva prima qualcun altro
+    for (const o of race.karts) {
+      if (o === k || o.out || !sees(k, o)) continue;
+      if (dist(o, b) < d * 0.7) s += 60;                                                    // ci arriva prima qualcun altro
+      if (mates(o, k) && o.bot && o.ai.goal === i && dist(o, b) < d) s += 220;              // è già di un compagno
+    }
     if (i === k.ai.goal) s -= 80;
     if (s < score) { score = s; best = i; }
   }
@@ -118,12 +135,13 @@ function pickBox(race, k) {
 }
 
 function plan(race, k) {
+  if (k.ai.seekT > 0) return; // sta ancora cercando chi gli è sparito davanti
   const ai = k.ai, p = pilotOf(k), foe = pickFoe(race, k), o = race.karts[foe], d = o ? dist(o, k) : Infinity;
   ai.foe = foe;
-  const weak = k.balloons <= 1 || (k.balloons === 2 && p.aggr < 0.5), hunted = o && (o.starT > 0 || (armed(o) && d < 300 && Math.abs(angleDiff(Math.atan2(k.y - o.y, k.x - o.x), o.ang)) < 0.5));
+  const weak = k.balloons <= 1 || (k.balloons === 2 && p.aggr < 0.5), hunted = o && !(k.veilT > 0) && (o.starT > 0 || aimsAt(o, k, 300)); // chi non si vede non è inseguito
   const mighty = k.starT > 40 || k.pepperT > 0;
   if (o && !mighty && ((weak && !armed(k) && d < 330) || (hunted && !armed(k)))) ai.mood = 'fuga';
-  else if (o && (mighty || (armed(k) && d < SIGHT * (0.8 + 0.8 * p.aggr)) || race.karts.filter((q) => !q.out).length === 2 && armed(k))) ai.mood = 'caccia';
+  else if (o && (mighty || (armed(k) && d < SIGHT * (0.8 + 0.8 * p.aggr)) || race.karts.filter((q) => q !== k && !q.out && !mates(q, k)).length === 1 && armed(k))) ai.mood = 'caccia';
   else ai.mood = 'raccolta';
   if (ai.mood === 'raccolta' || slotFree(k)) ai.goal = pickBox(race, k);
 }
@@ -136,7 +154,7 @@ function fleeSpot(race, k) {
     const q = nodes[i], d = dist(q, k);
     if (d < 220 || d > 800) continue;
     let s = -d * 0.15;
-    for (const o of race.karts) if (o !== k && !o.out) s += Math.min(500, dist(q, o)) * 0.4 + (Math.abs(angleDiff(Math.atan2(q.y - k.y, q.x - k.x), Math.atan2(o.y - k.y, o.x - k.x))) < 0.6 && dist(o, k) < 400 ? -160 : 0);
+    for (const o of race.karts) if (o !== k && !o.out && !mates(o, k) && sees(k, o)) s += Math.min(500, dist(q, o)) * 0.4 + (Math.abs(angleDiff(Math.atan2(q.y - k.y, q.x - k.x), Math.atan2(o.y - k.y, o.x - k.x))) < 0.6 && dist(o, k) < 400 ? -160 : 0);
     if (s > score) { score = s; best = q; }
   }
   return best;
@@ -160,10 +178,11 @@ function roam(race, k) {
 function target(race, k) {
   const ai = k.ai, o = race.karts[ai.foe];
   if (ai.roam > 0 && race.track.nodes[ai.flee]) return race.track.nodes[ai.flee];
+  if (ai.mood === 'caccia' && ai.seekT > 0) return { x: ai.seenX, y: ai.seenY };
   if (ai.mood === 'caccia' && o && !o.out) {
     const d = dist(o, k), lead = Math.min(0.6, d / 500);
     // Con armi da lancio si resta a qualche metro in coda; con stella e scatto si va addosso.
-    return { x: o.x + o.vx * lead, y: o.y + o.vy * lead, ram: k.starT > 0 || k.boostKind === 'pepper' };
+    return { x: o.x + o.vx * lead, y: o.y + o.vy * lead, ram: k.starT > 0 || k.shieldT > 0 || k.boostKind === 'pepper' };
   }
   if (ai.mood === 'fuga') { const q = race.track.nodes[ai.flee]; if (q) return q; }
   const b = race.track.boxes[ai.goal];
@@ -180,7 +199,7 @@ function dodge(race, k, ang) {
   if (k.starT > 0) return 0;
   for (const e of race.entities) {
     if (e.dead || e.type === 'moneta' || e.type === 'corona') continue;
-    if (e.owner === k.idx && e.t < 30) continue;
+    if ((e.owner === k.idx && e.t < 30) || mates(race.karts[e.owner], k)) continue;
     look(e.x + e.vx * 0.15, e.y + e.vy * 0.15, e.type === 'esplosione' ? e.r : 14, 0.55);
   }
   for (const h of race.track.hazards) { const st = hazardState(h, race.hazardTick + 20); if (st.active) look(st.x, st.y, h.r, 0.6); }
@@ -210,6 +229,7 @@ function waypoint(track, k, x, y) {
 
 export function driveBattle(race, k, out) {
   const ai = k.ai, { track } = race;
+  watch(race, k);
   if (--ai.plan <= 0) {
     ai.plan = PLAN;
     const before = ai.mood;
@@ -238,7 +258,7 @@ export function driveBattle(race, k, out) {
     return;
   }
   ai.pivot = 0;
-  if (unstick(race, k, out)) return;
+  if (unstick(k, out, aim.err)) return;
 
   const off = Math.abs(aim.err), cruise = cruiseSpeed(race, k);
   // Derapata per girare stretti: ha senso solo con spazio davanti e un angolo grande.

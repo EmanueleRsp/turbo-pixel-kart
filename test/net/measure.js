@@ -1,4 +1,5 @@
 // Quanto si vede bene una gara in rete: errore di previsione, distanza tra ciò che si mostra e il vero, fluidità.
+import { PILOTI } from '../own.js';
 import { fileURLToPath } from 'node:url';
 import { createRace } from '../../shared/sim/race.js';
 import { createGameServer } from '../../server/app.js';
@@ -17,7 +18,7 @@ export async function measureRace({ net = null, clients = 2, fill = 8, seconds =
   const door = proxy ? await proxy.listen() : at;
   const list = [];
   try {
-    for (let i = 0; i < clients; i++) list.push(await createTestClient(door, { name: `G${i}`, char: ['gatto', 'rana', 'volpe', 'polpo'][i % 4] }).join());
+    for (let i = 0; i < clients; i++) list.push(await createTestClient(door, { name: `G${i}`, char: PILOTI[[0, 1, 3, 4][i % 4]] }).join());
     list[0].send({ t: 'settings', s: { fill, track, mode, ...settings } });
     await sleep(150 + (net?.delay || 0) * 2);
     list[0].send({ t: 'start', force: true });

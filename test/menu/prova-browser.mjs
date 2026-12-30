@@ -1,13 +1,15 @@
 // Prova del gioco vero in Chromium: percorre tutte le schermate e chiude gare in ogni modalità.
 // uso: node test/menu/prova-browser.mjs [cartella-schermate]
+import { ALTRO, SAVE_BASE, VESTITO } from '../own.js';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { launch } from '../../tools/shot.mjs';
+import { ARENAS } from '../../shared/constants.js';
 
 const root = new URL('../../', import.meta.url).pathname, out = process.argv[2] || join(root, '.shots/menu/prova');
-const port = 4316, base = `http://127.0.0.1:${port}`;
+const port = Number(process.env.PORT) || 4316, base = `http://127.0.0.1:${port}`;
 mkdirSync(out, { recursive: true });
 const server = spawn(process.execPath, [join(root, 'tools/static.mjs'), String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
 await new Promise((r) => server.stdout.once('data', r));
@@ -17,7 +19,9 @@ const problems = [];
 try {
   const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
   page.on('pageerror', (e) => problems.push(e.stack || e.message));
-  page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`${m.type()}: ${m.text()}`); });
+  page.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/\/rete' failed/.test(m.text())) problems.push(`${m.type()}: ${m.text()}`); });
+  // Un gamepad vero lasciato collegato sposterebbe i menu durante la prova.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'getGamepads', { value: () => [null, null, null, null] }));
   await page.goto(`${base}/`);
   const at = () => page.evaluate(() => (tpk.screen === 'race' ? `race:${tpk.current.state}` : tpk.screen));
   const until = async (want, ms = 30000) => {
@@ -38,12 +42,19 @@ try {
   }, seconds);
 
   await until('title', 60000); await page.waitForTimeout(3500); await shot('01-titolo');
-  await key('Enter'); await until('main'); await shot('02-menu'); await key('Enter'); await page.waitForTimeout(400);
+  await key('Enter'); await until('main'); await page.evaluate(() => tpk.current.invite.skip()); await shot('02-menu');
+  // Dove il Grande Giro è aperto sta in cima al menu: «Un giocatore» è la voce dopo.
+  if (await page.evaluate(async () => (await import('/shared/constants.js')).GIRO_OPEN)) await key('ArrowDown');
+  await key('Enter'); await page.waitForTimeout(400);
 
   // Gran Premio completo
   await key('Enter'); await until('class'); await shot('03-cilindrata');
   await key('Enter'); await until('driver'); await shot('04-pilota');
   await key('ArrowRight', 'Enter', 'ArrowRight', 'Enter'); await shot('05-kart');
+  // Dal pulsante si risale al Garage, ci si veste e si torna giù (il negozio per intero lo percorre prova-garage)
+  await page.evaluate(([who, look]) => { const { save } = tpk.app, [, ...rest] = Object.entries(look); save.update(save.active.code, (a) => ({ garage: { ...a.garage, owned: Object.entries(look).map(([k, v]) => `${k}:${v}`), looks: { [who]: Object.fromEntries(rest) } } })); }, [ALTRO, VESTITO]);
+  await key('ArrowLeft', 'Enter'); await until('garage'); await key('ArrowDown', 'ArrowRight', 'ArrowRight', 'Enter', 'Escape'); await until('driver'); await page.waitForTimeout(300); await shot('05b-aspetto'); await key('ArrowRight');
+  assert.deepEqual(await page.evaluate((keys) => Object.fromEntries(keys.map((k) => [k, tpk.app.flow.rider(0)[k]])), ['char', 'body', ...Object.keys(VESTITO)]), { char: ALTRO, body: 'freccia', ...VESTITO });
   await key('Enter'); await until('cup'); await shot('06-coppa');
   await key('Enter'); await page.waitForFunction(() => tpk.screen === 'race'); await page.waitForTimeout(500); await shot('07-caricamento');
   for (let race = 0; race < 4; race++) {
@@ -77,7 +88,7 @@ try {
   assert.ok(await page.evaluate(() => tpk.app.save.ghost('spiaggia', tpk.app.save.profile.cc)?.data.length > 1000));
   await key('Enter'); await until('race:run'); await page.waitForTimeout(3400);
   await page.keyboard.down('KeyW'); await page.waitForTimeout(1600); await shot('20-fantasma'); await page.keyboard.up('KeyW');
-  assert.equal(await page.evaluate(() => { const f = tpk.current.session.frame().karts; return f.length === 2 && f[1].isGhost; }), true);
+  assert.deepEqual(await page.evaluate((keys) => { const f = tpk.current.session.frame().karts; return f.length === 2 && [f[1].isGhost, f[1].char, ...keys.map((k) => f[1][k])]; }, Object.keys(VESTITO)), [true, ALTRO, ...Object.values(VESTITO)]);
   assert.equal(await fast(), 'finished'); await until('race:results'); await shot('21-prova-seconda');
 
   // Due giocatori sullo stesso schermo
@@ -92,8 +103,8 @@ try {
   await page.keyboard.up('KeyW'); await page.keyboard.up('ArrowUp');
   assert.equal(await fast(), 'finished'); await until('race:results'); await shot('26-due-risultati');
 
-  // Battaglia nelle due arene
-  for (const [i, arena] of ['cortile', 'cratere'].entries()) {
+  // Battaglia in ogni arena
+  for (const [i, arena] of ARENAS.map((a) => a.id).entries()) {
     await page.evaluate((a) => { tpk.app.save.profile.arenaId = a; Object.assign(tpk.app.flow, { mode: 'battle', local: false }); tpk.app.input.seated = false; tpk.app.go('track'); }, arena);
     await until('track'); await shot(`27-arena-${i + 1}`); await key('Enter'); await until('rules'); if (!i) await shot('28-regole-battaglia'); await key('Enter');
     await until('race:run'); await page.waitForTimeout(3600); await fast(12); await page.waitForTimeout(500); await shot(`29-battaglia-${i + 1}`);
@@ -103,12 +114,12 @@ try {
   // Schermate di servizio
   await page.evaluate(() => tpk.app.go('records')); await until('records'); await shot('31-trofei'); await key('ArrowRight'); await page.waitForTimeout(400); await shot('32-tempi');
   await page.evaluate(() => tpk.app.go('howto')); await until('howto');
-  for (let i = 0; i < 6; i++) { await page.waitForTimeout(300); await shot(`33-guida-${i + 1}`); await key('ArrowRight'); }
+  for (let i = 0; i < 5; i++) { await page.waitForTimeout(300); await shot(`33-guida-${i + 1}`); await key('ArrowRight'); }
   await page.evaluate(() => tpk.app.go('options')); await until('options'); await shot('34-opzioni');
   await key('ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight'); await page.waitForTimeout(200); await shot('35-crt');
-  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('turbo-pixel-kart:v1')).options.crt), true);
+  assert.equal(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)).machine.options.crt, `${SAVE_BASE}:v2`), true);
   await key('ArrowLeft');
-  await page.mouse.click(720, 246); await page.waitForTimeout(300); await key('Enter'); await page.waitForTimeout(150); await shot('36-tasti-attesa');
+  await page.mouse.click(720, 338); await page.waitForTimeout(300); await key('Enter'); await page.waitForTimeout(150); await shot('36-tasti-attesa');
   await key('KeyU'); await shot('37-tasti');
   assert.deepEqual(await page.evaluate(() => tpk.app.input.keys[0].accel), ['KeyU']);
   await key('Escape'); await key('Escape'); await until('main');

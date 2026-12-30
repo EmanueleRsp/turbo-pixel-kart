@@ -1,9 +1,11 @@
 import test from 'node:test';
+import { LOOK_KEYS } from '../../shared/look.js';
 import assert from 'node:assert/strict';
 import { createRace } from '../../shared/sim/race.js';
 import { SnapshotEncoder, SnapshotDecoder, OwnEncoder, OwnDecoder } from '../../shared/net/codec.js';
 import { ByteWriter, ByteReader } from '../../shared/net/bytes.js';
 import { angleDiff } from '../../shared/math.js';
+import { POW } from '../../shared/sim/items/power.js';
 import { config, players } from './helpers.js';
 
 const near = (a, b, tol, what) => assert.ok(Math.abs((a || 0) - (b || 0)) <= tol, `${what}: ${a} contro ${b}`);
@@ -13,6 +15,8 @@ function sameState(race, f) {
   assert.equal(f.phase, race.phase);
   assert.equal(f.countdown, race.countdown);
   assert.equal(f.hazardTick, race.hazardTick);
+  assert.equal(f.trackState, race.trackState);
+  assert.equal(f.stateWarn, race.stateWarn);
   assert.deepEqual(f.finishOrder, race.finishOrder);
   assert.deepEqual(f.boxes, race.boxes);
   assert.deepEqual(f.coinsT, race.coinsT);
@@ -23,7 +27,7 @@ function sameState(race, f) {
     near(angleDiff(d.ang, k.ang), 0, 1e-4, `kart ${i} ang`);
     for (const c of ['steer', 'pitch', 'boostMul']) near(d[c], k[c], 0.01, c);
     for (const c of ['drift', 'driftLv', 'surf', 'rank', 'lap', 'cp', 'coins', 'boostT', 'spinT', 'invT', 'squashT', 'starT', 'shrinkT',
-      'bulletT', 'inkT', 'ghostT', 'plantT', 'pepperT', 'respawnT', 'hopT', 'trickT', 'balloons', 'score', 'finishTick', 'lapStart', 'stallT']) assert.equal(d[c], Math.ceil(k[c]), `kart ${i} ${c}`);
+      'bulletT', 'inkT', 'ghostT', 'plantT', 'pepperT', 'crateT', 'crateN', 'shieldT', 'cloudT', 'veilT', 'pow', 'respawnT', 'hopT', 'trickT', 'balloons', 'score', 'finishTick', 'lapStart', 'stallT']) assert.equal(d[c], Math.ceil(k[c]), `kart ${i} ${c}`);
     for (const c of ['boostKind', 'spinKind', 'onGround', 'gliding', 'antigrav', 'finished', 'out', 'bot']) assert.equal(d[c], k[c], `kart ${i} ${c}`);
     assert.deepEqual(d.items.map((x) => x && [x.id, x.charges]), k.items.map((x) => x && [x.id, x.charges]));
     assert.deepEqual(d.roulette, k.roulette);
@@ -38,7 +42,7 @@ function sameState(race, f) {
     assert.ok(d, `manca l'entità ${e.eid}`);
     assert.equal(d.type, e.type);
     for (const c of ['x', 'y', 'z']) near(d[c], e[c], 0.07, `${e.type} ${c}`);
-    assert.equal(d.owner, e.owner);
+    assert.equal(d.owner, e.owner); assert.equal(!!d.pow, !!e.pow);
     assert.equal(d.state ?? null, e.state ?? null);
   }
 }
@@ -97,6 +101,22 @@ test('battaglia: andata e ritorno', () => {
   for (let i = 0; i < 1500; i++) { race.step(); if (race.tick % 2 === 0) { sameState(race, dec.decode(enc.encode(race))); } }
 });
 
+test('oggetti potenziati: segni, oggetti in pista ed eventi arrivano interi', () => {
+  const race = createRace(config({ players: players(4) })), enc = new SnapshotEncoder(), dec = new SnapshotDecoder();
+  while (race.phase !== 'racing') race.step();
+  for (const [i, id] of ['stella', 'cassa', 'scudo', 'bomba'].entries()) { const k = race.karts[i]; race.setBot(i, false); k.coins = 10; k.items = [{ id, charges: 1 }, null]; race.setInput(i, { item: true }); }
+  const sent = [], step = () => { race.step(); for (const e of race.events) sent.push({ ...e, tick: race.tick }); };
+  step(); for (let i = 0; i < 4; i++) race.setInput(i, {}); step();
+  Object.assign(race.karts[3], { veilT: 531, items: [{ id: 'velo', charges: 1 }, null] }); race.karts[3].pow |= POW.velo; race.emit('veilOn', { k: 3, pow: true, again: true });
+  sent.push({ ...race.events.at(-1), tick: race.tick });
+  enc.encode(race); const f = dec.decode(enc.keyframe(race, sent));
+  sameState(race, f);
+  assert.ok(race.karts[0].pow && race.karts[2].pow); assert.equal(race.entities.filter((e) => e.pow).length, 2);
+  assert.deepEqual(f.events.filter((e) => e.type === 'itemUse').map((e) => e.pow), [true, true, true, true]);
+  assert.equal(f.events.filter((e) => e.type === 'powerUp').length, 4);
+  assert.ok(f.karts[3].veilT === 531 && f.karts[3].pow & POW.velo && f.events.some((e) => e.type === 'veilOn' && e.pow && e.again));
+});
+
 test('kart proprio: precisione piena, delta e indipendenza delle copie', () => {
   const race = createRace(config()), enc = new OwnEncoder(), dec = new OwnDecoder(), k = race.karts[3];
   let total = 0, n = 0;
@@ -106,7 +126,7 @@ test('kart proprio: precisione piena, delta e indipendenza delle copie', () => {
     const b = enc.encode(k); total += b.length; n++;
     const d = dec.decode(b);
     for (const key of Object.keys(k)) {
-      if (['idx', 'id', 'name', 'char', 'body', 'color', 'skill', 'ai'].includes(key)) continue;
+      if (['idx', 'id', 'name', 'char', 'body', ...LOOK_KEYS, 'color', 'team', 'skill', 'ai'].includes(key)) continue;
       if (typeof k[key] === 'number') near(d[key], k[key], Math.abs(k[key]) * 1e-6 + 1e-6, key); else assert.deepEqual(d[key], k[key], key);
     }
     d.items[0] = 'rovinato'; d.lapTimes.push(99);

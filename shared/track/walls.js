@@ -2,6 +2,7 @@
 import { SURF, WORLD } from '../constants.js';
 import { distToPolyline, simplify, smoothPolyline, resample } from './spline.js';
 import { eachNearPolyline } from './raster.js';
+import { tubeWalls } from './tube.js';
 
 export const WALL_HALF = 6;   // mezza grossezza rasterizzata: 12 unità, più di un tick di corsa a 200cc
 const MAX_SEG = 96;           // tratti corti: la texture resta regolare e il disegno taglia meglio
@@ -35,34 +36,6 @@ function splitRuns(pts, ok, canBridge) {
   return runs.filter((r) => r.length > 3); // niente mozziconi tra due varchi
 }
 
-function sideWall(ctx, w, side) {
-  const { path, length, sOf, openings: cuts } = ctx, n = path.length, ds = length / n, off = w.off ?? 14;
-  const whole = w.from === undefined;
-  const s0 = whole ? 0 : sOf(w.from) + (w.ds0 ?? 0);
-  let s1 = whole ? length : sOf(w.to) + (w.ds1 ?? 0);
-  if (s1 <= s0) s1 += length;
-  const i0 = Math.round(s0 / ds), i1 = Math.round(s1 / ds), pts = [];
-  for (let i = i0; i <= i1; i++) {
-    const p = path[((i % n) + n) % n], l = side * (p.hw + off);
-    pts.push([p.x - Math.sin(p.ang) * l, p.y + Math.cos(p.ang) * l]);
-  }
-  const ok = ([x, y]) => roadClearance(path, x, y) > off - 2.5 && !nearShortcut(cuts, x, y, 10)
-    && x > 20 && y > 20 && x < WORLD - 20 && y < WORLD - 20;
-  const bridge = (a, b) => {
-    const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (d > 200) return false;
-    for (let k = 0; k <= 6; k++) {
-      const x = a[0] + ((b[0] - a[0]) * k) / 6, y = a[1] + ((b[1] - a[1]) * k) / 6;
-      if (roadClearance(path, x, y) < off * 0.5 || nearShortcut(cuts, x, y, 10)) return false;
-    }
-    return true;
-  };
-  const runs = splitRuns(pts, ok, bridge);
-  // Giro completo: l'ultimo tratto e il primo sono lo stesso muro.
-  if (whole && runs.length > 1 && ok(pts[0])) runs[0] = [...runs.pop(), ...runs[0].slice(1)];
-  return runs;
-}
-
 function freeWall(ctx, w) {
   let pts = w.pts;
   if (w.smooth) pts = smoothPolyline(pts, w.closed);
@@ -72,19 +45,16 @@ function freeWall(ctx, w) {
   return splitRuns(resample(pts, 16), ok, () => false);
 }
 
-/** Costruisce le pareti della definizione e le disegna in surf. */
-export function buildWalls(ctx, defs) {
-  const out = [];
-  for (const w of defs) {
-    const runs = w.pts ? freeWall(ctx, w)
-      : w.side === 'both' ? [...sideWall(ctx, w, -1), ...sideWall(ctx, w, 1)]
-      : sideWall(ctx, w, w.side === 'l' ? -1 : 1);
-    for (const run of runs) {
-      const pts = simplify(run, 1.2, MAX_SEG);
-      out.push({ pts, h: w.h ?? 26, tex: w.tex ?? 'barrier' });
-      eachNearPolyline(pts, WALL_HALF, (k) => { if (w.divider || !ctx.isRoad[k]) ctx.surf[k] = SURF.WALL; });
-    }
-  }
+/** Costruisce le pareti della definizione e le disegna in surf. Quelle lungo la strada (`side`) sono il contorno del corridoio: tube.js. */
+export function buildWalls(ctx, defs, field = null, def = null) {
+  const out = [], sides = defs.filter((w) => !w.pts);
+  const put = (runs, w) => { for (const run of runs) {
+    const pts = simplify(run, 1.2, MAX_SEG);
+    out.push({ pts, h: w.h ?? 26, tex: w.tex ?? 'barrier' });
+    eachNearPolyline(pts, WALL_HALF, (k) => { if (w.divider || !ctx.isRoad[k]) ctx.surf[k] = SURF.WALL; });
+  } };
+  for (const w of defs) if (w.pts) put(freeWall(ctx, w), w);
+  if (field) for (const w of tubeWalls(ctx, field, sides, def)) put([w.pts], w);
   return out;
 }
 

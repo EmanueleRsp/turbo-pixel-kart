@@ -5,7 +5,7 @@ import { HELD_DIST, ORBIT_R, ORBIT_R_OTTO, RADIUS } from './tuning.js';
 import { isSolid } from './state.js';
 import { dropFirst } from './slots.js';
 
-const SHIELDING = new Set(['buccia', 'disco', 'cacciatore', 'bomba']);
+const SHIELDING = new Set(['buccia', 'disco', 'cacciatore', 'bomba', 'cassa', 'ampolla']);
 const single = (id) => id.replace(/3$/, '');
 
 /** Oggetto semplice portato dal pezzo i dell'orbita. */

@@ -1,39 +1,14 @@
-// I 6 kart. Ogni costruttore aggiunge i solidi e dice dove si siede il pilota.
-// Gruppi: 'body' (cassa), 'wfl'/'wfr' (ruote anteriori sterzanti), 'wr' (posteriori).
-import { mat, Model, bake, render, pose } from './solid.js';
+// I kart di partenza e il montaggio di tutti: cassa, pilota, vestito, pose della sterzata, fogli di sprite.
+// Ogni costruttore aggiunge i solidi e dice dove si siede il pilota; i kart da vincere stanno in karts-prize.js.
+import { mat, Model, bake, render, pose, topOf } from './solid.js';
 import { addPilot, charOf } from './pilots.js';
-import { shade, hex, toLch } from './pix.js';
+import { dressOf } from './looks.js';
+import { addCape, addCharm, bodyPaint, isShifty, paintOver } from './dress.js';
+import { dyeing } from './cangiante.js';
+import { PRIZE_KARTS } from './karts-prize.js';
+import { GOLD, tyre, steel, dark, wheel, steering, exhaust, lamp } from './kart-parts.js';
+import { shade, hex } from './pix.js';
 import { KART_ANGLES } from '/shared/constants.js';
-
-const tyre = () => mat('#3a3846', { contrast: 0.8 });
-const steel = () => mat('#aab4c4', { shiny: 2 });
-const dark = () => mat('#4a4c5e', { shiny: 1 });
-const GOLD = '#f4c33c';
-
-/** Ruota con spalla arrotondata, cerchio e mozzo. knob = tasselli da fuoristrada. */
-function wheel(m, g, x, y, r, w, hub, knob = 0) {
-  const s = Math.sign(x) || 1;
-  m.group(g);
-  const tread = (px, py, pz) => (Math.abs(px) < w * 0.36 && Math.sin(Math.atan2(pz, py) * (knob ? 8 : 11)) > (knob ? 0.1 : 0.45) ? (knob ? 1 : -1) : 0);
-  m.ball(tyre(), x, y, r, w * 0.86, r, r, { cut: [[1, 0, 0, w / 2], [-1, 0, 0, w / 2]], tex: tread });
-  if (knob) for (let i = 0; i < 9; i++) { const a = i * 40 * Math.PI / 180; m.box(tyre(), x, y + Math.cos(a) * r, r + Math.sin(a) * r, w * 0.95, 1.5, 1.5, { rot: [i * 40, 0, 0], b: 0.2 }); }
-  for (const k of [s, -s]) {
-    m.cyl(hub, x + k * w * 0.42, y, r, r * 0.6, w * 0.24, { axis: 'x', tex: (lx, ly) => (lx * lx + ly * ly > r * r * 0.09 && Math.cos(Math.atan2(ly, lx) * 5) < -0.35 ? -2 : 0) });
-    m.cyl(dark(), x + k * w * 0.5, y, r, r * 0.2, w * 0.22, { axis: 'x' });
-  }
-  m.group('body');
-}
-function steering(m, y, z, tilt = -35) {
-  m.group('body');
-  m.cyl(dark(), 0, y + 1.6, z - 1.6, 0.6, 5, { rot: [tilt + 20, 0, 0] });
-  m.cyl(mat('#33313f'), 0, y, z, 3.5, 0.9, { rot: [tilt, 0, 0] });
-  m.cyl(mat(GOLD), 0, y - 0.3, z + 0.4, 1.3, 0.8, { rot: [tilt, 0, 0] });
-}
-const exhaust = (m, x, y, z, r = 1.5, l = 4, up = 14) => {
-  m.cyl(steel(), x, y, z, r * 0.9, l, { rot: [up, 0, 0], axis: 'y', r2: r * 0.8 });
-  m.cyl(steel(), x, y - l * 0.52, z - l * 0.12, r * 1.15, 1, { rot: [up, 0, 0], axis: 'y', tex: (a, b, c, f) => (f >= 0 && a * a + b * b < r * r * 0.72 ? mat('#1d1822') : 0) });
-};
-const lamp = (m, x, y, z, r, col, back) => m.ball(mat(col, { glow: 3, shiny: 1 }), x, y, z, r, r * 0.6, r, { cut: back ? [[0, 1, 0, 0.1]] : undefined });
 
 const KART = {
   classico(m, P, Q) {
@@ -156,43 +131,77 @@ const KART = {
     return [0, -1.6, 8.6];
   },
 };
+Object.assign(KART, PRIZE_KARTS);
 
-export const KART_FRAME = { w: 114, h: 114, ax: 57, ay: 95, ppu: 2.4, pitch: 20 };
-const STEER = { classico: 9.4, freccia: 10.6, bolla: 8, moto: 11, fuoristrada: 9.4, carro: 0 };
+// Alto quanto serve al pilota più lungo sul kart più alto, col cappello.
+export const KART_FRAME = { w: 122, h: 158, ax: 61, ay: 138, ppu: 2.4, pitch: 20, sort: true };
+/**
+ * Ciò che ogni kart offre a chi ci sta sopra. steer = [x, y] del perno delle ruote davanti (assente: non sterzano);
+ * antenna = [x, y, z] della base; cape = dove arriva l'orlo del mantello ([y, z]), sopra o davanti a ciò che c'è dietro (vedi addCape).
+ */
+export const MOUNT = {
+  classico: { steer: [10.5, 9.4], antenna: [-7.6, -12.4, 5], cape: { hem: [-14.6, 9.6] } },
+  freccia: { steer: [10.5, 10.6], antenna: [-3.6, -13, 7], cape: { hem: [-11.4, 9.4] } },
+  bolla: { steer: [10.5, 8], antenna: [-8.6, -7, 10], cape: { hem: [-14.6, 11.8] } },
+  carro: { antenna: [9.6, -11.6, 9.6], cape: { hem: [-14.2, 11] } },
+  moto: { steer: [0, 11], antenna: [-4.6, -10.6, 9], cape: { hem: [-14, 13.8] } },
+  fuoristrada: { steer: [10.5, 9.4], antenna: [-9.8, -12, 11.6], cape: { hem: [-11.8, 11] } },
+  tinozza: { steer: [10.2, 8.8], antenna: [-7.6, -11.4, 11.6], cape: { hem: [-15.4, 13.6] } },
+  fornace: { steer: [11, 9.4], antenna: [-10.6, -1, 8.6], cape: { hem: [-13, 17] } },
+  gommone: { steer: [10.2, 8.4], antenna: [-9, -13, 11.4], cape: { hem: [-12, 10.8] } },
+  rullo: { antenna: [-8, -13, 12], cape: { hem: [-10.4, 13], wide: 12.4 } },
+  carrello: { steer: [7.6, 10], antenna: [-7.4, -13.6, 15], cape: { hem: [-13, 15.6] } },
+  girevole: { steer: [0, 11], antenna: [7.6, -8, 12], cape: { hem: [-11.4, 13.4], over: [-10.4, 19.4] } },
+};
 
-export function kartModel(char, body, color) {
-  const m = new Model(), c = charOf(char), id = KART[body] ? body : 'classico';
-  // Le tinte quasi nere si schiariscono: la carrozzeria deve staccare dalle gomme.
-  const tint = hex(color || c.colors[2]), L = toLch(tint)[0], paint = mat(L < 0.36 ? shade(tint, 0.44 - L) : tint, { shiny: 1 });
-  // Seconda tinta: chiara su vernici scure, scura su quelle chiare.
-  const second = mat(id === 'bolla' || !color ? c.colors[1] : shade(hex(color), 0.22), { shiny: 1 });
-  const [x, y, z] = KART[id](m, paint, second);
-  addPilot(m, c.id, x, y, z);
-  return { m, id, seat: [x, y, z] };
+/** Modello completo. `look` (facoltativo): hat, eyes, paint, livery, charm, rarity, shiny; ciò che manca o non si conosce vale «niente». */
+export function kartModel(char, body, color, look) {
+  const m = new Model(), c = charOf(char), id = KART[body] ? body : 'classico', d = dressOf(look), mount = MOUNT[id];
+  const [paint, second] = bodyPaint(c, id, color, d);
+  const rider = addPilot(new Model(), c.id, 0, 0, 0, d);
+  const seat = KART[id](m, paint, second, topOf(rider.prims));
+  paintOver(m.prims, paint, d);
+  const { hem, over, wide } = mount.cape, sit = (p) => p && [p[0] - seat[1], p[1] - seat[2]];
+  addCape(rider, c.id, d.rarity, { hem: sit(hem), over: sit(over), wide });
+  addCharm(m, d.charm, mount.antenna);
+  for (const p of rider.prims) m.prims.push({ ...p, c: p.c.map((v, i) => v + seat[i]) });
+  return { m, id, seat };
 }
 /** Pose della sterzata: s = -1 sinistra, 1 destra, 0 dritto. */
 export function kartPoses(id, seat, s) {
   if (!s) return {};
-  const bike = id === 'moto', roll = pose([0, 0, bike ? 0 : 3], 0, s * (bike ? 15 : 6), 0);
-  const steer = (x) => [pose([x, STEER[id], 4], 0, 0, -s * 24), ...(bike ? [roll] : [])];
+  const bike = id === 'moto', roll = pose([0, 0, bike ? 0 : 3], 0, s * (bike ? 15 : 6), 0), pin = MOUNT[id].steer;
+  const steer = (k) => (pin ? [pose([k * pin[0], pin[1], 4], 0, 0, -s * 24), ...(bike ? [roll] : [])] : []);
   const lean = pose(seat, 0, s * 9, 0), look = pose([seat[0], seat[1], seat[2] + 8], 0, s * 5, -s * 20);
-  return { body: roll, wfl: steer(bike ? 0 : -10.5), wfr: steer(10.5), wr: bike ? roll : [], pilot: [lean, roll], head: [look, lean, roll] };
+  return { body: roll, wfl: steer(-1), wfr: steer(1), wr: bike ? roll : [], pilot: [lean, roll], head: [look, lean, roll] };
 }
 
+/** Epica e Leggendaria: chi disegna lo sprite gli mette dietro l'aura (client/render/aura.js). */
+const glowing = (list, look) => { const { rarity } = dressOf(look); if (rarity >= 3) for (const s of list) s.aura = rarity; return list; };
+/** La tinta che cambia: ogni fotogramma ricorda dov'è la sua vernice (campo `dye`), e chi lo disegna chiama prima `dyeNow`. */
+const shifting = (list, look) => (isShifty(dressOf(look)) ? list.map(dyeing) : list);
 /** Kart completo: 24 angoli × (dritto, sinistra, destra). */
-export function buildKart(char, body, color) {
-  const { m, id, seat } = kartModel(char, body, color);
+export function buildKart(char, body, color, look) {
+  const { m, id, seat } = kartModel(char, body, color, look);
   const set = (s) => {
     const prims = bake(m, kartPoses(id, seat, s));
     return Array.from({ length: KART_ANGLES }, (_, i) => render(prims, { ...KART_FRAME, yaw: i * 360 / KART_ANGLES }));
   };
-  const all = cropAll([...set(0), ...set(-1), ...set(1)]), n = KART_ANGLES;
+  const all = glowing(shifting(cropAll([...set(0), ...set(-1), ...set(1)]), look), look), n = KART_ANGLES;
   return { angles: n, frames: all.slice(0, n), lean: { l: all.slice(n, 2 * n), r: all.slice(2 * n) } };
 }
-/** Una posa per volta, dritta e coi colori del pilota: per le caselle dei menu, dove il kart intero costerebbe troppo. */
-export function kartTurn(char, body) {
-  const { m, id, seat } = kartModel(char, body), prims = bake(m, kartPoses(id, seat, 0));
-  return (i) => cropAll([render(prims, { ...KART_FRAME, yaw: i * 360 / KART_ANGLES })])[0];
+/** Una posa per volta, dritta e con la livrea del pilota: per le caselle dei menu, dove il kart intero costerebbe troppo. */
+export function kartTurn(char, body, look) {
+  const { m, id, seat } = kartModel(char, body, null, look), prims = bake(m, kartPoses(id, seat, 0));
+  return (i) => glowing(shifting(cropAll([render(prims, { ...KART_FRAME, yaw: i * 360 / KART_ANGLES })]), look), look)[0];
+}
+const ICON = { w: 74, h: 60, ax: 37, ay: 48, ppu: 1.14, pitch: 20, sort: true };
+/** Il kart da solo e in piccolo, col colore del pilota: nelle caselle strette il pilota lo coprirebbe. */
+export function kartIcon(char, body) {
+  const c = charOf(char), id = KART[body] ? body : 'classico', d = dressOf(null), m = new Model(), [paint, second] = bodyPaint(c, id, null, d);
+  KART[id](m, paint, second, topOf(addPilot(new Model(), c.id, 0, 0, 0, d).prims));
+  const prims = bake(m, kartPoses(id, [0, 0, 0], 0));
+  return (i) => cropAll([render(prims, { ...ICON, yaw: i * 360 / KART_ANGLES })])[0];
 }
 /** Stesso ritaglio per tutti i fotogrammi, così l'animazione non balla e si disegnano meno pixel vuoti. */
 export function cropAll(list) {

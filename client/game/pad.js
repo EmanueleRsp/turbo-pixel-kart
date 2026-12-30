@@ -38,13 +38,13 @@ export function readPad(p) {
 }
 
 /** Somma i comandi di guida del pad a quelli già letti. */
-export function drivePad(s, out) {
+export function drivePad(s, out, flick = true) {
   if (Math.abs(s.x) > Math.abs(out.steer)) out.steer = s.x;
   out.accel ||= s.A || s.RT; out.brake ||= s.B || s.LT; out.drift ||= s.RB || s.X;
   out.item ||= s.LB; out.look ||= s.Y || s.R3;
   if (s.UP || s.DOWN || (Math.abs(s.y) > 0.65 && Math.abs(s.y) > Math.abs(s.x))) out.aim = s.y < 0 ? 1 : -1;
   // Premendo lo stick destro per guardare dietro lo si inclina facilmente: in quel caso non lancia.
-  if (Math.abs(s.ry) > 0.6 && !s.R3) { out.item = true; out.aim = s.ry < 0 ? 1 : -1; }
+  if (flick && Math.abs(s.ry) > 0.6 && !s.R3) { out.item = true; out.aim = s.ry < 0 ? 1 : -1; }
 }
 
 /** Nome da mostrare: senza codici e senza le parole che ogni pad ripete. */
@@ -52,4 +52,15 @@ export function padLabel(id) {
   if (padKind(id) === 'ps') return SONY[/(?:product: |054c-)([0-9a-f]{4})/i.exec(id)?.[1].toLowerCase()] || 'PlayStation';
   const s = String(id || '').replace(/\s*\(.*$/, '').replace(/\b(wireless|controller|gamepad)\b/gi, '').replace(/\s+/g, ' ').trim();
   return s.length > 20 ? `${s.slice(0, 19).trim()}…` : s;
+}
+
+/** Accende i motori di un pad. Chrome ha due motori, Firefox uno solo; chi non ne ha, o li nega, tace. */
+export function shake(p, strong, weak, ms) {
+  try {
+    const two = p?.vibrationActuator, one = p?.hapticActuators?.[0];
+    if (two?.playEffect) two.playEffect('dual-rumble', { startDelay: 0, duration: ms, strongMagnitude: strong, weakMagnitude: weak })?.catch?.(() => {});
+    else if (one?.pulse) one.pulse(Math.max(strong, weak * 0.6), ms)?.catch?.(() => {});
+    else return false;
+    return true;
+  } catch { return false; }
 }

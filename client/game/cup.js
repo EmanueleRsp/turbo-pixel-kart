@@ -1,16 +1,18 @@
 // Stato di una coppa: quattro gare, punti, spareggi, trofeo. Puro e provato in Node.
 import { CUPS, POINTS } from '/shared/constants.js';
+import { compareCup, cupUndecided, trophyOf } from '/shared/progress/cups.js';
 import { gridLast } from './setup.js';
 
-export function createCup({ cupId, cls, drivers }) {
-  const cup = CUPS.find((c) => c.id === cupId) || CUPS[0];
+/** Dalla tabella d'arrivo: gli id in ordine, e quelli di chi è ancora in pista. */
+export const finishers = (out) => out.rows.map((r) => r.id);
+export const racingIds = (out) => out.rows.filter((r) => r.racing).map((r) => r.id);
+
+/** `cup` (facoltativa): una coppa {id, name, tracks} che non sta nella tabella, come quelle delle gemme. */
+export function createCup({ cupId, cup = CUPS.find((c) => c.id === cupId) || CUPS[0], cls, drivers }) {
   const rows = new Map(drivers.map((d) => [d.id, { driver: d, points: 0, gained: 0, places: [], prevPos: 0 }]));
   let raceN = 0;
 
-  // A pari punti conta il miglior piazzamento, poi quello più recente.
-  const best = (r) => (r.places.length ? Math.min(...r.places) : 99);
-  const cmp = (a, b) => b.points - a.points || best(a) - best(b) || (a.places.at(-1) ?? 99) - (b.places.at(-1) ?? 99);
-  const standings = () => [...rows.values()].sort(cmp);
+  const standings = () => [...rows.values()].sort(compareCup);
 
   return {
     cup, cls,
@@ -30,13 +32,25 @@ export function createCup({ cupId, cls, drivers }) {
       raceN++;
     },
     standings,
-    /** Trofeo del miglior umano, o null fuori dal podio. Le stelle premiano gli ori quasi perfetti. */
+    /**
+     * La gara appena corsa come la vuole l'esito, senza ancora sommarla (`ids` come in addResults): {cup: {id, cls, race, last}, table}.
+     * `table` è la classifica finale {id: {place, points}}, solo all'ultima gara.
+     */
+    closing(ids) {
+      const race = raceN + 1, last = race >= cup.tracks.length;
+      const after = [...rows.values()].map((r) => { const i = ids.indexOf(r.driver.id); return i < 0 ? { ...r } : { ...r, points: r.points + (POINTS[i] || 0), places: [...r.places, i + 1] }; });
+      return { cup: { id: cup.id, cls, race, last }, table: last ? Object.fromEntries(after.sort(compareCup).map((r, i) => [r.driver.id, { place: i + 1, points: r.points }])) : null };
+    },
+    /** Classifica come sta adesso, per l'esito: {id: {place, points}}. */
+    table() { return Object.fromEntries(standings().map((r, i) => [r.driver.id, { place: i + 1, points: r.points }])); },
+    /** All'ultima gara il posto finale di una persona dipende ancora da chi deve arrivare? Fino ad allora il trofeo non si assegna. `racing`: [id]. */
+    undecided(ids, racing) {
+      return raceN + 1 >= cup.tracks.length && cupUndecided([...rows.values()].map((r) => ({ ...r, id: r.driver.id })), ids, new Set(racing), drivers.filter((d) => !d.bot).map((d) => d.id));
+    },
+    /** Trofeo del miglior umano, o null fuori dal podio. */
     trophy() {
-      const list = standings(), i = list.findIndex((r) => !r.driver.bot);
-      if (i < 0 || i > 2) return null;
-      const max = POINTS[0] * cup.tracks.length, p = list[i].points;
-      const stars = i > 0 ? 0 : p >= max ? 3 : p >= max - 6 ? 2 : p >= max - 12 ? 1 : 0;
-      return { rank: i + 1, stars, points: p, driver: list[i].driver };
+      const list = standings(), i = list.findIndex((r) => !r.driver.bot), t = i < 0 ? null : trophyOf(i + 1, list[i].points, cup.tracks.length);
+      return t && { ...t, driver: list[i].driver };
     },
   };
 }

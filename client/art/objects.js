@@ -175,6 +175,69 @@ export const OBJ = {
     m.cyl(mat(RED, { shiny: 1 }), 0, 0, 3.2 + 13.4 * k, 8, 2.8); m.cyl(mat('#ffd23a', { shiny: 1 }), 0, 0, 4.9 + 13.4 * k, 6, 0.8);
   }, { pitch: 14 }],
   otto: [joker, { yaw: 10, pitch: 6, roll: -10 }],
+  // Mosse dei rivali: lingue di fuoco basse, bolla di sapone, cuscino, onda (in pista è un anello a terra), botta.
+  scia: [(m, f) => { for (const [x, y, k, p] of [[-7, 2, 0.62, 0], [7, 1, 0.66, 0.35], [0, -3, 0.8, 0.7]]) flame(m.group('obj', [x, y, 0]), (f + p) % 1, k); m.group('obj', [0, 0, 0]); }, { pitch: 8 }],
+  bolla: [(m) => { const shine = mat('#ffffff', { glow: 3 }), low = mat('#5aa8e8'); m.ball(mat('#8fe0f5', { shiny: 2, glow: 1 }), 0, 0, 11, 10, 10, 10, { tex: (x, y, z) => (x < -3 && z > 3 && (x + 6) ** 2 + (z - 6) ** 2 < 7 ? shine : z < -6 ? low : 0) }); }, { pitch: 6 }],
+  cuscino: [(m) => {
+    const cloth = mat('#ff8fb8', { shiny: 1 }), stripe = mat('#fff3e0'), edge = mat('#fff3e0', { glow: 1 });
+    m.box(cloth, 0, 0, 5.4, 21, 21, 8.4, { b: 3.6, tex: (x) => (Math.abs(Math.abs(x) - 4.6) < 1.5 ? stripe : 0) });
+    for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) m.ball(edge, x * 10, y * 10, 4.6, 2.6, 2.6, 2.6);
+  }, { yaw: 24, pitch: 26 }],
+  onda: [(m) => { const n = 24; m.chain(mat('#ffffff', { glow: 2 }), Array.from({ length: n + 1 }, (_, i) => [Math.cos((i / n) * TAU) * 11, Math.sin((i / n) * TAU) * 11, 3, 1.8])); }, { pitch: 30 }],
+  urto: [(m) => { star(m, RED, 0, 0, 11, 13, 6.4, 1.6); star(m, GOLD, 0, -1.8, 11, 7.6, 3.6, 1.4, { glow: 2 }); }, { pitch: 4, roll: 12 }],
+  // Baule di latta con un quadrante su ogni fianco e la chiave della carica in cima: la lancetta gira.
+  cassa: [(m, f) => {
+    const teal = mat('#23a79b', { shiny: 1 }), rim = mat('#ff9a3c', { shiny: 1 }), face = mat('#fff6df', { glow: 1 }), dark = mat('#3a2440'), hand = mat('#e2323c', { glow: 2 }), S = 9.4;
+    const a = f * TAU, hx = Math.sin(a), hz = Math.cos(a);
+    m.box(teal, 0, 0, S, 2 * S, 2 * S, 2 * S, { b: 1.6, tex: (x, y, z, side) => {
+      const [u, v] = side < 2 ? [x, y] : side < 4 ? [y * (side === 2 ? 1 : -1), z] : [x * (side === 4 ? -1 : 1), z];
+      if (Math.max(Math.abs(u), Math.abs(v)) > S - 2.2) return rim;
+      if (side < 2) return 0;
+      const q = Math.hypot(u, v);
+      if (q > 6.4) return 0;
+      if (q > 5.2) return dark;
+      const along = u * hx + v * hz, off = Math.abs(u * hz - v * hx);
+      if (q < 1.3 || (along > 0 && along < 4.8 && off < 1)) return hand;
+      return q > 3.9 && Math.min(Math.abs(u), Math.abs(v)) < 0.8 ? dark : face;
+    } });
+    const k = mat('#ffd23a', { shiny: 1 });
+    m.cyl(k, 0, 0, 2 * S + 1.4, 1.5, 3);
+    for (const s of [-1, 1]) ring(m, k, s * 3.2, 0, 2 * S + 4.6, 2.5, 1.1, { n: 9 });
+  }, { yaw: 28, pitch: 20, f: 0.12 }],
+  // Cassa instabile: rossa e irta di punte su ogni lato, col segno di pericolo; trema. La sagoma a stella si riconosce anche senza colori.
+  instabile: [(m, f) => {
+    const red = mat('#d8204a', { shiny: 1, glow: 1 }), dark = mat('#4a0f2c'), plate = mat('#fff4e0', { glow: 2 }), spike = mat('#f3ecff', { shiny: 2 }), S = 8, Z = 14 + Math.sin(f * TAU * 2) * 0.7, x0 = Math.sin(f * TAU * 3) * 0.6;
+    m.box(red, x0, 0, Z, 2 * S, 2 * S, 2 * S, { b: 1.4, tex: (x, y, z, side) => {
+      const [u, v] = side < 2 ? [x, y] : side < 4 ? [y * (side === 2 ? 1 : -1), z] : [x * (side === 4 ? -1 : 1), z];
+      if (Math.max(Math.abs(u), Math.abs(v)) > S - 1.7) return dark;
+      if (side < 2 || Math.abs(u) + Math.abs(v) > 7.6) return 0;
+      return Math.abs(u) < 1.2 && (v > -1 || (v < -2.4 && v > -4.6)) && v < 4.8 ? dark : plate;
+    } });
+    const tip = (dx, dy, dz) => m.chain(spike, [[x0 + dx * S * 0.9, dy * S * 0.9, Z + dz * S * 0.9, 2.7], [x0 + dx * (S + 7), dy * (S + 7), Z + dz * (S + 7), 0.4]]);
+    for (const [a, b, c] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -0.75]]) tip(a, b, c);
+    for (const a of [-1, 1]) for (const c of [-1, 1]) for (const b of [-1, 1]) tip(a * 0.78, b * 0.78, c * 0.78);
+  }, { yaw: 24, pitch: 14, f: 0.12 }],
+  // Bolla: sfera chiara con l'orlo iridescente, due riflessi e una scintilla.
+  scudo: [(m) => {
+    const rim = ['#38b6f0', '#7a7cf5', '#e07ae0', '#4fd8c8'].map((c) => mat(c, { shiny: 1, glow: 1, contrast: 0.6 })), pale = mat('#c9f2ff', { glow: 1, contrast: 0.45 }), glint = mat('#ffffff', { glow: 4 });
+    m.ball(pale, 0, 0, 10, 10, 10, 10, { tex: (x, y, z) => { const q = Math.hypot(x, z); return q > 7.4 ? rim[(Math.floor((Math.atan2(z, x) / TAU + 0.5) * 8) + 4) % 4] : 0; } });
+    m.ball(glint, -4, -8.4, 14.4, 2.2, 0.8, 1.5); m.ball(glint, -6.2, -7.6, 10.8, 0.8, 0.6, 1.1); m.ball(glint, 4.4, -8, 6, 1.2, 0.6, 0.8);
+  }, { yaw: 0, pitch: 4 }],
+  // Fiasco tondo col tappo: il liquido viola arriva a metà e ribolle.
+  ampolla: [(m, f) => {
+    const glass = mat('#d5f3ee', { shiny: 2, contrast: 0.6 }), brew = mat('#9a4be0', { shiny: 1, glow: 1 }), foam = mat('#e6a8ff', { glow: 2 }), cork = mat('#b9814c'), level = 9 + Math.sin(f * TAU) * 0.5;
+    m.ball(glass, 0, 0, 7.6, 7.8, 7.8, 7.6, { tex: (x, y, z) => { const h = z + 7.6 + Math.sin(x * 0.9 + f * TAU) * 0.5; return h < level ? brew : h < level + 1.2 ? foam : 0; } });
+    m.cyl(glass, 0, 0, 16.4, 2.9, 5); m.cyl(mat('#8fd6cc', { shiny: 1 }), 0, 0, 18.4, 3.7, 1.4); m.cyl(cork, 0, 0, 20.4, 2.6, 3.4);
+    m.ball(mat('#ffffff', { glow: 4 }), -3.6, -6.4, 9.6, 1.1, 0.6, 1.9);
+    for (const [x, z, p] of [[2.6, 4, 0], [-1.6, 5.4, 0.4], [0.8, 2.6, 0.7]]) m.ball(foam, x, -7, z + ((f + p) % 1) * 2.4, 0.9, 0.7, 0.9);
+  }, { yaw: 0, pitch: 8, roll: 14 }],
+  // Occhio sbarrato: palpebre celesti, iride viola e una sbarra rosa di traverso, staccata dal resto da un filo scuro.
+  velo: [(m) => {
+    const lid = mat('#4fa8e8', { shiny: 1 }), eye = mat('#fffdf6', { contrast: 0.5 }), iris = mat('#6a3fd8', { shiny: 1 }), bar = mat('#ff5f9e', { shiny: 1, glow: 1 });
+    m.ball(lid, 0, 1, 11, 13, 3.4, 10.4); m.ball(eye, 0, -1.4, 10.6, 11, 3.4, 7.8);
+    m.ball(iris, 0, -3.6, 10.6, 6.2, 2.2, 6.2); m.ball(black(), 0, -5.4, 10.6, 3.2, 1.2, 3.2); m.ball(mat('#ffffff', { glow: 4 }), -2.6, -6.4, 13.4, 1.6, 0.6, 1.6);
+    m.chain(black(), [[-11, -7, 1.4, 1.9], [11, -7, 20.4, 1.9]]); m.chain(bar, [[-11, -9.4, 1.4, 1.1], [11, -9.4, 20.4, 1.1]]);
+  }, { yaw: 0, pitch: 4 }],
 };
 
 /** Modello di un oggetto alla fase f, già cotto con rotazione propria (imbardata) e inclinazione sullo schermo. */
@@ -188,7 +251,17 @@ const ENT = {
   buccia: { n: 1 }, disco: { n: 8, pitch: 24 }, cacciatore: { n: 8, pitch: 22 }, corona: { n: 8 }, bomba: { n: 6 }, fuoco: { n: 8, s: 0.92 },
   boomerang: { n: 12, spin: 1 }, moneta: { n: 12, spin: 0.5 }, razzo: { n: 1 }, fantasma: { n: 8 }, stella: { n: 12, spin: 0.5 }, pianta: { n: 10 },
   peperone: { n: 1 }, peperoneoro: { n: 1 }, molla: { n: 6 }, megafono: { n: 1 }, fulmine: { n: 1 }, inchiostro: { n: 1 }, otto: { n: 1 },
+  scia: { n: 8 }, bolla: { n: 1 }, cuscino: { n: 1, pitch: 26, s: 1.1 }, onda: { n: 1, pitch: 30 }, urto: { n: 1 },
+  cassa: { n: 12, pitch: 18, s: 1.05 }, instabile: { n: 12, pitch: 14, s: 1.05 }, scudo: { n: 1 }, ampolla: { n: 8, s: 1.05 }, velo: { n: 1 },
 };
+/** La bolla è trasparente: dentro resta un pixel sì e uno no, il bordo e i riflessi pieni. */
+function seeThrough(b) {
+  const { w, h, px } = b, cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 3;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = y * w + x, c = px[o];
+    if ((x + y) & 1 && Math.hypot(x + 0.5 - cx, y + 0.5 - cy) < R && (c & 255) < 250) px[o] = 0;
+  }
+}
 export function entityFrames(id, scale = 1) {
   const e = ENT[id], ppu = 2.4 * scale * (e.s || 1), list = [];
   for (let i = 0; i < e.n; i++) {
@@ -201,7 +274,7 @@ export function entityFrames(id, scale = 1) {
     list.push(render(prims, { w: 100, h: 110, ax: 50, ay: 88, ppu, pitch: e.pitch || 16, light: FRONT_LIGHT }));
   }
   const px = cropAll(list);
-  px.forEach((s) => { s.ppu = 2.4 * (e.s || 1); });
+  px.forEach((s) => { s.ppu = 2.4 * (e.s || 1); if (id === 'bolla') seeThrough(s); });
   return px;
 }
 

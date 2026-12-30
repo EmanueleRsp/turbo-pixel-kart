@@ -1,10 +1,12 @@
-// Opzioni e rimappatura dei tasti.
+// Opzioni e rimappatura dei tasti. Col tocco le righe sono più alte e al posto dei tasti ci sono i comandi del telefono (touch-panel.js).
 import { C, W, plate, board, ease } from './kit.js';
 import { drawVeil } from './scenery.js';
 import { createFocus } from './focus.js';
-import { sliderFromPointer, keycap } from './chrome.js';
+import { keycap } from './chrome.js';
+import { VOLUMES, turnVolume } from './quick.js';
 import { padWord } from './pad-art.js';
 import { ACTIONS, RESERVED, assignKey, keyName } from '../game/keymap.js';
+import { createTouchPanel } from './touch-panel.js';
 
 const SCALES = [['auto', 'Automatica'], ['intera', 'Pixel perfetti'], ['piena', 'Tutto schermo']];
 const cycle = (list, v, d) => list[(list.findIndex((e) => e[0] === v) + d + list.length) % list.length][0];
@@ -13,18 +15,21 @@ const label = (list, v) => list.find((e) => e[0] === v)?.[1] || '';
 export function createOptions(app) {
   const { art, input, audio, chrome, scene, save } = app;
   const nav = createFocus({ input, audio });
+  const isTouch = () => input.device === 'touch', panel = createTouchPanel(app, { leave: () => { page = 'main'; nav.sel = 'tasti'; }, manual: () => app.go('howto', { page: 'touch', from: 'options' }) });
+  // I tempi sono del computer, i trofei di chi gioca: in più d'uno si dice di chi.
+  const wipeLabel = () => (save.accounts.length > 1 ? `Cancella i tempi di tutti e i trofei di ${save.active.name}` : 'Cancella record e trofei');
   const X = [10, 244], BW = 226;
   let t = 0, page = 'main', confirmWipe = 0, waiting = null, note = '';
 
   function change(id, d, ev) {
     const o = save.options;
-    if (id === 'music' || id === 'sfx') {
-      o[id] = ev.px !== undefined ? sliderFromPointer(ev, X[0] + BW - 54) : Math.min(1, Math.max(0, Math.round((o[id] + d * 0.1) * 10) / 10));
-      if (id === 'sfx') audio.sfx('menuOk');
-    } else if (id === 'scale') o.scale = cycle(SCALES, o.scale, d);
+    if (turnVolume(app, ev, X[id === 'voice' ? 1 : 0] + BW - 54)) return;
+    if (id === 'scale') o.scale = cycle(SCALES, o.scale, d);
     else if (id === 'full') return app.toggleFullscreen();
     else o[id] = !o[id];
     app.applyOptions(); save.persist();
+    // Chi la accende la sente subito: così sa se il suo gamepad o il telefono la fa.
+    if (id === 'rumble' && o.rumble) input.rumble(0, { strong: 0.5, weak: 0.7, ms: 260 });
   }
 
   function startCapture(player, action) {
@@ -41,25 +46,34 @@ export function createOptions(app) {
   }
 
   function drawMain(ctx) {
-    chrome.header(ctx, nav, 'Opzioni', { accent: C.lilac, t });
-    const o = save.options, yes = (b) => (b ? 'Sì' : 'No'), slideIn = Math.round((1 - ease.out(t / 0.25)) * 240);
-    const col = (i, rows) => rows.forEach((r, k) => chrome.row(ctx, nav, r[0], r[1], r[2], X[i] + (i ? slideIn : -slideIn), 58 + k * 27, BW, { h: 22, ...(r[3] || {}) }));
-    art.text(ctx, 'Suono e schermo', X[0] + 4 - slideIn, 42, { color: C.yellow, shadow: C.ink, font: 'small' });
+    chrome.header(ctx, nav, 'Opzioni', { accent: C.lilac, t, quick: false });
+    const o = save.options, yes = (b) => (b ? 'Sì' : 'No'), slideIn = Math.round((1 - ease.out(t / 0.25)) * 240), touch = isTouch();
+    // Col tocco le righe si allargano fin dove si può, e la scritta sui gamepad lascia il posto.
+    const h = touch ? 23 : 19, step = touch ? 26 : 21, rowY = (k) => 55 + k * step, small = { valueW: 60 };
+    const col = (i, rows) => rows.forEach((r, k) => chrome.row(ctx, nav, r[0], r[1], r[2], X[i] + (i ? slideIn : -slideIn), rowY(k), BW, { h, ...(r[3] || {}) }));
+    art.text(ctx, 'Audio e video', X[0] + 4 - slideIn, 42, { color: C.yellow, shadow: C.ink, font: 'small' });
     art.text(ctx, 'Comandi e gioco', X[1] + 4 + slideIn, 42, { color: C.yellow, shadow: C.ink, font: 'small' });
     // Sinistra e destra cambiano i valori: alla seconda colonna si arriva scendendo.
     col(0, [
-      ['music', 'Musica', '', { slide: o.music }], ['sfx', 'Effetti', '', { slide: o.sfx }],
+      ['music', VOLUMES.music, '', { slide: o.music }], ['sfx', VOLUMES.sfx, '', { slide: o.sfx }],
       ['full', 'Schermo intero', yes(!!document.fullscreenElement)], ['scale', 'Dimensione', label(SCALES, o.scale)],
-      ['crt', 'Linee da sala giochi', yes(o.crt), { valueW: 60, to: { down: 'calm' } }],
+      ['crt', 'Linee di scansione', yes(o.crt), small], ['calm', 'Riduci scosse e lampi', yes(o.calm), { ...small, to: { down: 'voice' } }],
     ]);
     col(1, [
-      ['calm', 'Meno scosse e lampi', yes(o.calm), { valueW: 60, to: { up: 'crt' } }], ['ghost', 'Fantasma nelle prove', yes(o.ghost), { valueW: 60 }],
+      ['voice', VOLUMES.voice, '', { slide: o.voice, to: { up: 'calm' } }],
+      ['replay', 'Replay finale', yes(o.replay), small], ['rumble', touch ? 'Vibrazione' : 'Vibrazione del gamepad', yes(o.rumble), small],
+      ['ghost', 'Fantasma in prova a tempo', yes(o.ghost), small], ['power', 'Oggetti potenziati', yes(o.power), small], ['parties', 'Decorazioni stagionali', yes(o.parties), small],
     ]);
-    chrome.button(ctx, nav, 'keys', 'Cambia i tasti della tastiera', X[1] + slideIn, 58 + 2 * 27, BW, 22);
-    chrome.button(ctx, nav, 'pad', 'Comandi del gamepad', X[1] + slideIn, 58 + 3 * 27, BW, 22, { to: { down: 'wipe' } });
-    chrome.button(ctx, nav, 'wipe', confirmWipe > 0 ? 'Sicuro? Premi di nuovo' : 'Cancella record e trofei', 130, 200, 220, 20, { to: { up: 'pad' }, ...(confirmWipe > 0 ? { color: C.red } : {}) });
-    const pads = [0, 1, 2, 3].map((i) => input.padName(i)).filter(Boolean);
-    art.text(ctx, pads.length ? `Collegati: ${pads.join(', ')}` : 'Nessun gamepad: premi un suo tasto per attivarlo', W / 2, 232, { color: C.cream, shadow: C.ink, align: 'center', font: 'small' });
+    if (touch) chrome.button(ctx, nav, 'tasti', 'Comandi del telefono', X[1] + slideIn, rowY(6), BW, h, { to: { down: 'wipe' } });
+    else {
+      chrome.button(ctx, nav, 'keys', 'Comandi della tastiera', X[1] + slideIn, rowY(6), BW, h);
+      chrome.button(ctx, nav, 'pad', 'Comandi del gamepad', X[1] + slideIn, rowY(7), BW, h, { to: { down: 'wipe' } });
+    }
+    chrome.button(ctx, nav, 'wipe', confirmWipe > 0 ? 'Premi di nuovo per confermare' : wipeLabel(), 90, touch ? 237 : 224, 300, touch ? 24 : 20, { to: { up: touch ? 'tasti' : 'pad' }, ...(confirmWipe > 0 ? { color: C.red } : {}) });
+    if (!touch) {
+      const pads = [0, 1, 2, 3].map((i) => input.padName(i)).filter(Boolean);
+      art.text(ctx, pads.length ? `Collegati: ${pads.join(', ')}` : 'Nessun gamepad: collegane uno e premi un suo tasto', W / 2, 247, { color: C.cream, shadow: C.ink, align: 'center', font: 'small' });
+    }
     chrome.footer(ctx, [['arrows', 'Scegli e cambia'], ['ok', 'Conferma'], ['back', 'Indietro']]);
   }
 
@@ -102,12 +116,14 @@ export function createOptions(app) {
     update(dt) {
       t += dt; confirmWipe = Math.max(0, confirmWipe - dt);
       if (waiting) { const p = input.pointer(); if (p.pressed || p.right || input.menu().back) { input.cancelCapture(); waiting = null; } return; }
+      if (page === 'touch') return panel.update();
       const ev = nav.update();
       if (!ev) return;
       if (ev.type === 'back') { if (page === 'keys') { page = 'main'; note = ''; nav.sel = 'keys'; } else app.go('main'); return; }
       if (ev.type === 'left' || ev.type === 'right') return change(ev.id, ev.type === 'left' ? -1 : 1, ev);
       if (ev.type !== 'ok') return;
       if (ev.id === 'pad') app.go('howto', { page: 'pad', from: 'options' });
+      else if (ev.id === 'tasti') { page = 'touch'; panel.enter(); }
       else if (ev.id === 'keys') { page = 'keys'; nav.sel = 'k:0:accel'; }
       else if (ev.id === 'wipe') { if (confirmWipe > 0) { save.clearProgress(); confirmWipe = 0; app.toast('Record e trofei cancellati'); } else confirmWipe = 3; }
       else if (ev.id === 'reset') { save.options.keys = [null, null]; app.applyOptions(); save.persist(); app.toast('Tasti ripristinati'); }
@@ -115,6 +131,7 @@ export function createOptions(app) {
     },
     draw(ctx) {
       scene.draw(ctx); drawVeil(ctx, 0.25);
+      if (page === 'touch') return panel.draw(ctx);
       nav.begin();
       if (page === 'keys') drawKeys(ctx); else drawMain(ctx);
       nav.end();

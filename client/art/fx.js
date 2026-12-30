@@ -54,10 +54,41 @@ const starPts = (cx, cy, R, r, a0, n = 5) => Array.from({ length: n * 2 }, (_, i
 
 const NOTE = [['..kkkkkkk', '..kpppppk', '..kpkkkpk', '..kpk.kpk', '..kpk.kpk', 'kkkpkkkpk', 'kpppkpppk', 'kpppkpppk', '.kkk.kkk.'], ['...kkk..', '...kykk.', '...kyyyk', '...kykyk', '...kykk.', 'kkkyk...', 'kyyyk...', 'kyyyk...', '.kkk....']];
 
+/** Pezzi delle feste d'arrivo: per ognuna, una lista di pezzi che girano su se stessi (fotogrammi in ciclo). */
+const bit = (w, h, draw) => center(outline((() => { const b = bmp(w, h); draw(b); return b; })(), (c) => mix(c, '#2a1430', 0.55)));
+const turn = (n, fn) => Array.from({ length: n }, (_, i) => fn(i * TAU / n, i));
+const PARTY = {
+  '': () => ['#ff5a8a', '#ffcf33', '#3fb8e8', '#6fdc7a'].map((c) => turn(6, (a) => bit(9, 9, (b) => { const w = Math.max(0.7, Math.abs(Math.cos(a)) * 2.6); poly(b, [[4.5 - w, 1.5 + Math.sin(a)], [4.5 + w, 1.5 - Math.sin(a)], [4.5 + w, 7.5 - Math.sin(a)], [4.5 - w, 7.5 + Math.sin(a)]], Math.cos(a) > 0 ? c : mix(c, '#ffffff', 0.35)); }))),
+  stelle: () => [['#ffcf33', '#fff6c8'], ['#ff8a3c', '#ffe0b0'], ['#ffffff', '#ffffff']].map(([c, l], k) => turn(5, (_, i) => bit(15 - k, 15 - k, (b) => { const m = b.w / 2, R = m - 1.6; poly(b, starPts(m, m, R, R * 0.46, i * TAU / 25), c); poly(b, starPts(m, m, R * 0.5, R * 0.25, i * TAU / 25), l); }))),
+  petali: () => [['#ff9cc2', '#ffd9e8'], ['#ffffff', '#ffe3ee'], ['#f0608f', '#ff9cc2']].map(([c, l]) => turn(8, (a) => bit(13, 13, (b) => {
+    const u = Math.cos(a), v = Math.sin(a), at = (p, q) => [6.5 + p * u - q * v, 6.5 + p * v + q * u];
+    poly(b, [at(-4.4, 0), at(-1.6, 2.6), at(2.4, 2.4), at(4.6, 1), at(3.4, 0), at(4.6, -1), at(2.4, -2.4), at(-1.6, -2.6)], c); poly(b, [at(-3, 0), at(0, 1), at(2.4, 0), at(0, -1)], l);
+  }))),
+  palloncini: () => ['#f0405c', '#3f7dff', '#ffcf33', '#5bbf6a'].map((c) => turn(4, (a) => bit(15, 26, (b) => { const s = Math.sin(a); for (let y = 15; y < 25; y++) set(b, 7 + s * Math.sin(y * 0.7) * 1.2, y, hex('#e8e4dc')); poly(b, [[5.5, 16.5], [9.5, 16.5], [7.5, 13]], c); for (const [r, col] of [[1, mix(c, '#401030', 0.22)], [0.84, c]]) for (let y = 0; y < 15; y++) for (let x = 0; x < 15; x++) if (((x + 0.5 - 7.5 + (1 - r)) / (5.8 * r)) ** 2 + ((y + 0.5 - 7.6 + (1 - r)) / (6.6 * r)) ** 2 < 1) set(b, x, y, hex(col)); disc(b, 5.4 + s * 0.4, 5, 1.3, '#ffffff'); }))),
+  // Gemma viola: schegge sfaccettate che girando prendono luce una faccia per volta.
+  ametista: () => [1, 0.74, 0.5].map((k) => turn(6, (a, i) => bit(Math.ceil(15 * k) + 2, Math.ceil(21 * k) + 2, (b) => {
+    const m = b.w / 2, h = b.h - 2, w = (m - 1.2) * (0.62 + 0.38 * Math.abs(Math.cos(a))), x = m + Math.sin(a) * w * 0.45, P = (p, q) => [p, 1 + q * h], faces = ['#5c2aa8', '#a85cf0', '#d9b0ff'];
+    poly(b, [P(m, 0), P(m - w, 0.3), P(m - w, 0.68), P(m, 1), P(x, 0.68), P(x, 0.3)], faces[i % 3 === 0 ? 2 : 1]); poly(b, [P(m, 0), P(x, 0.3), P(x, 0.68), P(m, 1), P(m + w, 0.68), P(m + w, 0.3)], faces[i % 3 === 1 ? 1 : 0]);
+    if (i % 3 === 0) for (const [p, q] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) set(b, m - w * 0.4 + p, 1 + h * 0.36 + q, hex('#ffffff'));
+  }))),
+};
+
 const FX = {
+  luccichio: () => spark('#ffcf33', 5, 5), brillio: () => spark('#7fe9ff', 5, 5),
   scintilla1: () => spark(DRIFT_LEVELS[0].color, 5, 6), scintilla2: () => spark(DRIFT_LEVELS[1].color, 5, 7), scintilla3: () => spark(DRIFT_LEVELS[2].color, 5, 8),
   polvere: () => puff(['#a8906c', '#d9c5a0', '#f2e6cc'], 6, 11, 1), fumo: () => puff(['#85869a', '#b9bac8', '#e6e6ee'], 6, 13, 2),
   fiamma: () => flameJet(),
+  // Il filo chiaro attorno serve sulle piste rosse e di notte, dove il bordo scuro sparisce.
+  allarme: () => ['#e8354a', '#ff7a2e'].map((c) => { const b = bmp(15, 28); poly(b, [[3.5, 3], [11.5, 3], [9.6, 17], [5.4, 17]], c); poly(b, [[5, 4], [7, 4], [7, 15], [6.2, 15]], '#ffd0c8'); disc(b, 7.5, 22, 2.6, c); return center(outline(outline(b, '#150f2b'), '#fff3dc'), 1.5); }),
+  // Una goccia sola per lato, con la punta in su e mai alla stessa altezza dell'altra: due vicine e pari sembravano farfalle.
+  sudore: () => Array.from({ length: 6 }, (_, i) => {
+    const b = bmp(46, 32);
+    for (const s of [-1, 1]) {
+      const f = (i / 6 + (s > 0 ? 0.5 : 0)) % 1, x = Math.round(23 + s * (12 + f * 5)) + 0.5, y = Math.round(16 + f * 8) + 0.5;
+      poly(b, [[x - 4, y - 1.5], [x + 4, y - 1.5], [x + 0.4, y - 12], [x - 0.4, y - 12]], '#4fc3ff'); disc(b, x, y, 4.6, '#4fc3ff'); disc(b, x + 1.6, y + 1.6, 1.9, '#2a86e0'); disc(b, x - 1.8, y - 0.6, 1.5, '#ffffff');
+    }
+    return center(outline(outline(b, '#150f2b'), '#eefaff'), 1.4);
+  }),
   stella: () => Array.from({ length: 6 }, (_, i) => { const b = bmp(19, 19), R = [5, 8, 8, 7, 5, 3][i]; poly(b, starPts(9.5, 9.5, R, R * 0.46, i * 0.21), '#ffe04a'); poly(b, starPts(9.5, 9, R * 0.5, R * 0.26, i * 0.21), '#fffbe0'); return center(outline(b, '#a85a10')); }),
   schizzo: () => Array.from({ length: 6 }, (_, i) => { const f = (i + 1) / 6, b = bmp(34, 30); for (let k = 0; k < 11; k++) { const vx = (k - 5) * 2.7, vy = 24 + hash2(k, 2) * 16 - Math.abs(k - 5) * 2.4, x = 17 + vx * f, y = 26 - vy * f + 27 * f * f, r = (2.6 + hash2(k, 5)) * (1.1 - f * 0.8); if (y < 29) { disc(b, x, y, r, '#4aa8e8'); disc(b, x - 0.5, y - 0.6, r * 0.55, '#d8f4ff'); } } return sprite(b, 2, 17, 26); }),
   esplosione: () => explosion(),
@@ -71,8 +102,43 @@ const FX = {
     disc(b, 24, 21, 4, '#4a3a80'); disc(b, 23, 20, 2, '#a89ae0'); disc(b, 31, 18, 1.4, '#4a3a80'); return center(b, 1.6);
   }),
 };
+/** Bolla scudo attorno a un kart: orlo iridescente pieno, un velo a retino verso il bordo e due riflessi che scorrono. */
+function bubble(n = 8) {
+  const S = 78, C = S / 2, R = 36, hues = ['#6fe3ff', '#8fa8ff', '#e79aff', '#8ff0d8'].map(hex), white = hex('#ffffff'), veil = hex('#bfeeff');
+  return Array.from({ length: n }, (_, i) => {
+    const b = bmp(S, S), f = i / n;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const dx = x + 0.5 - C, dy = y + 0.5 - C, a = Math.atan2(dy, dx), r = R + Math.sin(a * 3 + f * TAU) * 0.9, q = Math.hypot(dx, dy) / r;
+      if (q > 1) continue;
+      const hue = hues[(Math.floor((a / TAU + 0.5 + f) * 12) % 4 + 4) % 4], shine = Math.cos(a + 2.2);
+      if (q > 0.945) set(b, x, y, hue);
+      else if (q > 0.86 && shine > 0.86 && q < 0.93) set(b, x, y, white);
+      else if (q > 0.84 && shine < -0.94 && q < 0.92) set(b, x, y, white);
+      else if (q > 0.8 ? !((x + y) & 1) : q > 0.66 && !(x & 1) && !(y & 1)) set(b, x, y, q > 0.8 ? hue : veil);
+    }
+    return sprite(b, 1.6, C, C);
+  });
+}
+/** Nuvola dell'ampolla: si gonfia e si sgonfia, e piove. */
+function cloud(n = 8) {
+  return Array.from({ length: n }, (_, i) => {
+    const f = i / n, b = bmp(62, 52), wob = (k) => Math.sin(f * TAU + k * 1.9) * 1.1;
+    for (const [x, o] of [[15, 0], [24, 0.45], [33, 0.2], [42, 0.7], [49, 0.35]]) { const y = 30 + ((f + o) % 1) * 18; line(b, x, y, x - 1, y + 3, '#a77bf0', 2); }
+    const balls = [[14, 24, 9 + wob(0)], [24, 17, 11 + wob(1)], [36, 15, 12 + wob(2)], [47, 23, 9.5 + wob(3)], [30, 25, 11]];
+    cluster(b, balls, ['#33244f', '#54407f', '#7a62ad', '#a892d6']);
+    return sprite(outline(b, '#1d1430'), 1.7, 31, 44);
+  });
+}
+FX.bolla = () => bubble();
+FX.nuvola = () => cloud();
 export const FX_NAMES = Object.keys(FX);
 const cache = new Map();
+/** Festa d'arrivo (PARTIES): lista di pezzi, ognuno coi suoi fotogrammi in ciclo; sconosciuta = coriandoli. */
+export function partyBits(id) {
+  const name = Object.hasOwn(PARTY, id) ? id : '', key = `festa|${name}`;
+  if (!cache.has(key)) cache.set(key, PARTY[name]());
+  return cache.get(key);
+}
 export function fxFrames(name) {
   if (!cache.has(name)) cache.set(name, (FX[name] || FX.fumo)());
   return cache.get(name);

@@ -13,7 +13,8 @@ export const DEFAULT_KEYS = Object.freeze([
 ]);
 
 // Usati dal gioco stesso: non si possono assegnare alla guida.
-export const RESERVED = Object.freeze(['Escape', 'KeyF', 'KeyP', 'Enter', 'NumpadEnter', 'Tab', 'MetaLeft', 'MetaRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ContextMenu', 'CapsLock']);
+// V è il microfono della chat vocale: riservato come F (schermo intero).
+export const RESERVED = Object.freeze(['Escape', 'KeyF', 'KeyV', 'KeyP', 'Enter', 'NumpadEnter', 'Tab', 'MetaLeft', 'MetaRight', 'ControlLeft', 'ControlRight', 'AltLeft', 'AltRight', 'ContextMenu', 'CapsLock']);
 
 export const mergeKeys = (custom) => DEFAULT_KEYS.map((d, i) => ({ ...d, ...(custom?.[i] || {}) }));
 
@@ -30,6 +31,27 @@ export function keyName(code) {
   if (code.startsWith('Digit')) return code.slice(5);
   if (code.startsWith('Numpad')) return `Num ${code.slice(6)}`;
   return code.slice(0, 9);
+}
+
+/** Se un salvataggio vecchio aveva assegnato un tasto riservato alla guida, quell'azione torna al suo predefinito. */
+const SPARE = ['KeyZ', 'KeyX', 'KeyC', 'KeyB', 'KeyN', 'KeyM'];
+export function fixReserved(custom) {
+  if (!custom) return custom;
+  return custom.map((m, i) => {
+    if (!m) return m;
+    let changed = false;
+    const out = {};
+    for (const [action, codes] of Object.entries(m)) {
+      const clean = codes.filter((c) => !RESERVED.includes(c));
+      if (clean.length !== codes.length) changed = true;
+      // Senza tasti l'azione torna al predefinito: non deve restare scoperta.
+      out[action] = clean.length ? clean : null;
+    }
+    // Il predefinito può averlo già preso un'altra azione, anche di chi usa l'altra metà: allora il primo tasto libero.
+    const busy = new Set([...Object.values(out).flatMap((c) => c ?? []), ...Object.values(custom[1 - i] ?? {}).flat()]);
+    for (const action of Object.keys(out)) if (!out[action]) { const usual = DEFAULT_KEYS[i]?.[action] ?? []; out[action] = usual.some((c) => busy.has(c)) ? SPARE.filter((c) => !busy.has(c)).slice(0, 1) : usual; for (const c of out[action]) busy.add(c); }
+    return changed ? out : m;
+  });
 }
 
 /** Assegna un tasto; se era di un'altra azione (di uno dei due giocatori) glielo toglie. */

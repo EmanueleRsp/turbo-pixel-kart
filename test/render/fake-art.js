@@ -1,6 +1,7 @@
 // Grafica finta ma completa secondo il contratto §5: serve a provare il renderer senza client/art.
 import { SURF, KART_ANGLES, CHARACTERS } from '/shared/constants.js';
 import { pack, parseColor, shade, RAINBOW } from '/render/color.js';
+import { buildDetour, boardOf } from '/art/detour.js';
 
 const sprite = (w, h, fn, ppu = 2.4, ax = w / 2, ay = h) => {
   const px = new Uint32Array(w * h);
@@ -13,6 +14,7 @@ const tile = (a, b, c, k = 0.8) => { const p = [a, b, c].map((s) => parseColor(s
 const THEME = {
   prato: ['#4aa83c', '#58b848', '#3a9034', '#a8d8f0'], spiaggia: ['#ecd08a', '#f4dca0', '#d8b870', '#b8e8f4'], fabbrica: ['#6a5a50', '#786858', '#584840', '#c89868'], bosco: ['#2e4a3a', '#385644', '#243c30', '#30284a'],
   ghiaccio: ['#e4f0fa', '#f4faff', '#c8dcf0', '#c0dcf4'], vulcano: ['#5a3a34', '#6a4840', '#482c2a', '#803028'], neon: ['#262a48', '#2e3254', '#1e2240', '#281c50'], stelle: ['#3a3470', '#463e80', '#2e2a5c', '#1c1844'],
+  rovine: ['#829e54', '#90ab5e', '#74924c', '#f4cfa0'], laguna: ['#d0bc84', '#dcca94', '#c4b078', '#c4e4dc'], scalo: ['#8c8078', '#9c9088', '#7a6e68', '#a8b4c4'], crinale: ['#6aa05a', '#78ac66', '#5e9450', '#d4e6f4'],
 };
 export function createFakeArt() {
   const memo = new Map(), once = (k, f) => { if (!memo.has(k)) memo.set(k, f()); return memo.get(k); };
@@ -47,6 +49,7 @@ export function createFakeArt() {
       };
     }),
     wall: (tex) => once('w' + tex, () => ({ w: 64, h: 32, px: sprite(64, 32, (x, y) => (tex === 'fence' && (x & 7) > 1 && y % 12 > 3 ? 0 : y < 5 ? pack(240, 240, 240) : ((x >> 4) & 1 ? pack(220, 60, 60) : pack(236, 236, 236)))).px })),
+    detour: (theme) => once('detour' + boardOf(theme), () => buildDetour(boardOf(theme))),
     backdrop: (theme) => once('d' + theme, () => {
       const f = parseColor(THEME[theme][3]);
       return { sky: { w: 480, h: 120, px: sprite(480, 120, (x, y) => shade(f, 0.7 + (y / 120) * 0.3)).px }, layers: [{ w: 960, h: 40, parallax: 1, y: -40, px: sprite(960, 40, (x, y) => (y > 20 + Math.sin((x / 960) * Math.PI * 12) * 14 ? shade(f, 0.8) : 0)).px }] };

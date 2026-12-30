@@ -1,7 +1,8 @@
 // I due slot: assegnazione, roulette, consumo. Lo slot 0 è quello che il pulsante usa.
 // Un oggetto tenuto dietro, in orbita o a raffica occupa lo slot 0 finché non è finito.
 import { ITEMS } from '../../constants.js';
-import { CHARGES, ROULETTE, ROULETTE_MIN, ROULETTE_STOP } from './tuning.js';
+import { pickItem, recoveryFrac } from './odds.js';
+import { CHARGES, ROULETTE, ROULETTE_MIN, ROULETTE_STOP, T } from './tuning.js';
 import { kartState } from './state.js';
 
 export const chargesOf = (id) => CHARGES[id] || ITEMS[id].charges;
@@ -49,6 +50,24 @@ export function isDeployed(race, k) {
   const ks = kartState(race, k), s = k.items[0];
   return !!(k.held || k.orbit || k.pepperT > 0 || ks.fireT > 0
     || (s && s.id === 'boomerang' && race.entities.some((e) => e.type === 'boomerang' && e.owner === k.idx && !e.dead)));
+}
+
+/**
+ * L'ampolla cambia l'oggetto in mano: ne esce un altro, pescato come se si fosse più avanti, così perderlo costa sempre qualcosa.
+ * Ciò che è già in uso (tripli in orbita, raffiche, boomerang in volo) e la scatola che gira ancora non si toccano.
+ */
+export function swapItem(race, k) {
+  const old = k.items[0];
+  if (!old || k.roulette[0] > 0) return;
+  k.held = null;
+  if (isDeployed(race, k)) return;
+  k.items[0] = null; // corona e fulmine sono unici: quello che si perde non deve contare come ancora in mano
+  const frac = recoveryFrac(race, k) * 0.5;
+  let id = old.id;
+  for (let i = 0; i < 12 && id === old.id; i++) id = pickItem(race, frac);
+  k.items[0] = { id, charges: chargesOf(id) };
+  k.roulette[0] = T.furto;
+  race.emit('itemSwap', { k: k.idx, item: id });
 }
 
 export function tickRoulette(race, k) {

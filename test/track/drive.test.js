@@ -1,5 +1,6 @@
 // Guida simulata con la fisica vera: un pilota elementare che segue la traiettoria deve chiudere due giri di ogni pista,
 // a ogni cilindrata e col kart più lento e più veloce, senza cadere né restare bloccato.
+import { LEGGERO, PILOTI } from '../own.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BASE_SPEED, CC, TRACKS } from '../../shared/constants.js';
@@ -8,7 +9,7 @@ import { getTrack, surfAt } from '../../shared/track/index.js';
 import { createKart, dropRespawn, kartMaxSpeed, stepKart } from '../../shared/sim/kart.js';
 import { relocate, sectorOf, updateLap } from '../../shared/sim/progress.js';
 
-const SLOW = { char: 'rana', body: 'bolla' }, FAST = { char: 'robot', body: 'freccia' };
+const SLOW = { char: LEGGERO, body: 'bolla' }, FAST = { char: PILOTI[2], body: 'freccia' };
 
 export function drive(id, cc, who, { mirror = false, laps = 2, from = null } = {}) {
   const track = getTrack(id, { mirror }), out = { falls: [], walls: 0, laps: [], glide: 0, cuts: 0 };

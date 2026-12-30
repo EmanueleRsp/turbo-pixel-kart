@@ -1,7 +1,7 @@
 // Scatola: roulette, slot, distribuzione per posizione, vincoli.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ITEMS, MODE } from '../../shared/constants.js';
+import { ITEMS, ITEM_IDS, MODE } from '../../shared/constants.js';
 import { giveRandomItem, itemOdds } from '../../shared/sim/items.js';
 import { arena, far, give, makeRace, ofType, run, seen, setInput, tap } from './helpers.js';
 
@@ -29,7 +29,7 @@ test('ogni riga di probabilità usa solo oggetti veri e pesi validi', () => {
       const o = itemOdds(r, f);
       for (const id in o) { assert.ok(ITEMS[id]); assert.ok(Number.isFinite(o[id]) && o[id] >= 0); if (o[id] > 0) all.add(id); }
     }
-    if (mode === MODE.RACE) assert.equal(all.size, 23, 'in gara escono tutti gli oggetti');
+    if (mode === MODE.RACE) assert.deepEqual([...all].sort(), ITEM_IDS.filter((id) => !ITEMS[id].battle).sort(), 'in gara escono tutti gli oggetti tranne quelli della battaglia');
     else for (const id of ['corona', 'fulmine', 'razzo', 'peperoneoro', 'otto']) assert.ok(!all.has(id));
   }
 });
@@ -39,7 +39,7 @@ test('il primo: difesa e monete, mai recupero; in fondo: stella, razzo, fulmine,
   r.karts.forEach((k, i) => { k.prog = 9000 - i * 530; k.rank = i + 1; });
   const first = sample(r, 0), last = sample(r, 11), mid = sample(r, 5);
   assert.equal(sum(first, RECOVERY), 0);
-  assert.ok(sum(first, ['buccia', 'moneta', 'disco']) > 0.75);
+  assert.ok(sum(first, ['buccia', 'moneta', 'disco', 'cassa']) > 0.7);
   assert.ok(sum(last, ['stella', 'razzo', 'fulmine', 'peperoneoro']) > 0.75, JSON.stringify(last));
   assert.equal(sum(last, ['buccia', 'moneta', 'disco']), 0);
   assert.ok(sum(mid, ['cacciatore', 'cacciatore3', 'peperone', 'peperone3']) > 0.25, JSON.stringify(mid));

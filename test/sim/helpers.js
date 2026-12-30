@@ -1,4 +1,5 @@
 // Pista sintetica, comandi e pilota automatico di prova per i test della simulazione.
+import { IO } from '../own.js';
 import { CELL, GRID, SURF, KART_R } from '../../shared/constants.js';
 import { angleDiff, clamp } from '../../shared/math.js';
 import { createRace } from '../../shared/sim/race.js';
@@ -71,7 +72,7 @@ export const stadium = (l, r) => (t) => {
   return [2048 - l / 2 + r * Math.cos(a), 2048 + r * Math.sin(a)];
 };
 
-export const player = (i, o = {}) => ({ id: 'p' + i, name: 'P' + i, char: 'gatto', body: 'classico', bot: false, ...o });
+export const player = (i, o = {}) => ({ id: 'p' + i, name: 'P' + i, char: IO, body: 'classico', bot: false, ...o });
 export function makeRace(track, { n = 1, players, ...config } = {}) {
   return createRace({ trackId: track.id, mode: 'race', cc: 150, seed: 7, items: false, players: players ?? Array.from({ length: n }, (_, i) => player(i)), ...config }, { track });
 }

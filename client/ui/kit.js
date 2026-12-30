@@ -1,5 +1,6 @@
 // Il linguaggio visivo dei menu: targhe avvitate, cordoli e bandiere a scacchi. Tutto a pixel interi su 480×270.
 import { SCREEN } from '/shared/constants.js';
+import { PAD, auraCanvas } from '../render/aura.js';
 
 export const C = Object.freeze({
   ink: '#150f2b', night: '#211842', plum: '#33265f', violet: '#4d3b8c', lilac: '#9d8bd8',
@@ -130,12 +131,18 @@ export function stamp(ctx, img, cx, by, scale = 1, flip = false) {
   ctx.save(); ctx.translate(Math.round(cx + w / 2), Math.round(by - h)); ctx.scale(-1, 1); ctx.drawImage(img, 0, 0, w, h); ctx.restore();
 }
 
-/** Kart nel fotogramma `i`, col punto d'appoggio su (cx, by). */
+/** Kart nel fotogramma `i`, col punto d'appoggio su (cx, by); dietro, l'aura della rarità se c'è. */
 export function drawKart(ctx, art, set, i, cx, by, scale = 1) {
   const n = set.frames.length, sp = set.frames[((Math.round(i) % n) + n) % n], img = art.toCanvas(sp);
+  const x = Math.round(cx - (sp.ax ?? sp.w / 2) * scale), y = Math.round(by - (sp.ay ?? sp.h) * scale), aura = sp.aura ? auraCanvas(sp, performance.now() / 1000) : null;
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(img, Math.round(cx - (sp.ax ?? sp.w / 2) * scale), Math.round(by - (sp.ay ?? sp.h) * scale), sp.w * scale, sp.h * scale);
+  if (aura) ctx.drawImage(aura, x - PAD * scale, y - PAD * scale, aura.width * scale, aura.height * scale);
+  ctx.drawImage(img, x, y, sp.w * scale, sp.h * scale);
 }
+
+/** Ritratto e kart di chi corre, col suo aspetto. `p`: {char, body, ...campi dell'aspetto}. */
+export const face = (art, p, size) => art.portrait(p.char, size, p);
+export const ride = (art, p, color) => art.kart(p.char, p.body, color, p);
 
 export function shadowBlob(ctx, cx, y, w, color = 'rgba(12,8,28,.45)') {
   ctx.fillStyle = color;

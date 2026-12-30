@@ -1,5 +1,5 @@
 // Probabilità della scatola: tabella per posizione relativa, distanza dal primo e vincoli.
-import { CC, ITEM_IDS } from '../../constants.js';
+import { CC, ITEM_IDS, ITEMS } from '../../constants.js';
 import { clamp, lerp } from '../../math.js';
 import { NO_RECOVERY } from './tuning.js';
 import { isActive, isBattle, itemState } from './state.js';
@@ -7,29 +7,32 @@ import { isActive, isBattle, itemState } from './state.js';
 // Colonne: quanto si è indietro, da 0 (primo) a 1 (ultimo e staccato). Tra due colonne si interpola.
 const STOPS = [0, 0.1, 0.3, 0.5, 0.7, 0.85, 1];
 const RACE = {
-  buccia:      [26, 14, 7, 3, 0, 0, 0],
-  moneta:      [34, 22, 11, 4, 0, 0, 0],
-  disco:       [18, 12, 7, 3, 0, 0, 0],
-  buccia3:     [3, 5, 5, 2, 0, 0, 0],
-  disco3:      [2, 4, 6, 5, 2, 0, 0],
-  megafono:    [6, 4, 3, 2, 0, 0, 0],
-  molla:       [2, 4, 4, 3, 1, 0, 0],
-  fuoco:       [1, 3, 5, 4, 1, 0, 0],
-  cacciatore:  [0, 9, 11, 8, 3, 0, 0],
+  buccia:      [22, 10, 5, 0, 0, 0, 0],
+  moneta:      [30, 14, 5, 0, 0, 0, 0],
+  cassa:       [12, 9, 5, 1, 0, 0, 0],
+  disco:       [17, 11, 6, 2, 0, 0, 0],
+  buccia3:     [4, 6, 5, 1, 0, 0, 0],
+  disco3:      [2, 5, 6, 5, 1, 0, 0],
+  megafono:    [6, 5, 3, 1, 0, 0, 0],
+  scudo:       [5, 8, 6, 4, 3, 2, 1],
+  ampolla:     [2, 6, 6, 4, 1, 0, 0],
+  molla:       [2, 4, 4, 2, 0, 0, 0],
+  fuoco:       [1, 4, 6, 4, 1, 0, 0],
+  cacciatore:  [0, 10, 11, 7, 2, 0, 0],
   boomerang:   [0, 3, 5, 4, 1, 0, 0],
-  bomba:       [0, 2, 5, 5, 2, 0, 0],
+  bomba:       [0, 3, 5, 4, 1, 0, 0],
   fantasma:    [0, 3, 4, 4, 2, 0, 0],
-  pianta:      [0, 2, 4, 4, 2, 0, 0],
-  inchiostro:  [0, 2, 5, 5, 3, 0, 0],
-  peperone:    [0, 12, 19, 18, 9, 2, 0],
-  cacciatore3: [0, 0, 2, 5, 5, 2, 0],
-  peperone3:   [0, 0, 3, 12, 20, 16, 8],
-  otto:        [0, 0, 0, 3, 7, 7, 5],
-  peperoneoro: [0, 0, 0, 4, 14, 22, 24],
-  stella:      [0, 0, 0, 4, 14, 24, 28],
-  corona:      [0, 0, 1, 4, 5, 3, 1],
-  fulmine:     [0, 0, 0, 0, 1, 4, 8],
-  razzo:       [0, 0, 0, 0, 4, 14, 22],
+  pianta:      [0, 2, 4, 4, 2, 1, 0],
+  inchiostro:  [0, 2, 4, 4, 2, 0, 0],
+  peperone:    [0, 13, 18, 16, 5, 1, 0],
+  cacciatore3: [0, 0, 3, 6, 4, 1, 0],
+  otto:        [0, 0, 1, 4, 5, 5, 5],
+  corona:      [0, 0, 1, 4, 3, 2, 1],
+  peperone3:   [0, 0, 7, 14, 21, 16, 8],
+  peperoneoro: [0, 0, 1, 6, 19.5, 25.5, 28],
+  stella:      [0, 0, 1, 6, 19, 28, 28],
+  fulmine:     [0, 0, 0, 0, 0.5, 2.5, 5], // colpisce tutti senza difesa: più spesso di così porta i colpi a gara oltre l'obiettivo
+  razzo:       [0, 0, 0, 2, 10, 19, 24],
 };
 // Con pochi avversari gli oggetti che ribaltano la gara o colpiscono tutti pesano troppo.
 const FEW_KARTS = 4;
@@ -42,9 +45,11 @@ const BATTLE = {
   buccia: [15, 9], buccia3: [6, 7], disco: [17, 11], disco3: [6, 11], cacciatore: [9, 14], cacciatore3: [1, 6],
   bomba: [11, 13], peperone: [10, 9], peperone3: [2, 6], stella: [0, 6], fantasma: [3, 6], molla: [6, 8],
   fuoco: [7, 9], boomerang: [7, 9], pianta: [3, 6], moneta: [6, 1], megafono: [5, 3], inchiostro: [2, 3],
+  cassa: [9, 9], scudo: [6, 9], ampolla: [6, 7],
+  velo: [2, 6], // solo qui: in gara non c'è
 };
 // Distacco dal primo oltre il quale si è «in fondo» a tutti gli effetti, a 100cc: in proporzione alla velocità, così conta il tempo.
-const GAP_FULL = 5700;
+const GAP_FULL = 4200;
 
 const inHand = (race, id) => race.karts.some((k) => k.items.some((s) => s && s.id === id));
 
@@ -67,6 +72,7 @@ export function itemOdds(race, rankFrac) {
   const u = (f - STOPS[c - 1]) / (STOPS[c] - STOPS[c - 1]);
   const few = race.karts.filter(isActive).length <= FEW_KARTS;
   for (const id of ITEM_IDS) {
+    if (ITEMS[id].battle) continue;
     // Il primo usa la sua colonna; chiunque altro parte almeno dalla seconda, senza sfumature verso il primo.
     let w = f === 0 ? RACE[id][0] : lerp(RACE[id][c - 1], RACE[id][c], c === 1 ? 1 : u);
     if (few && FEW[id] !== undefined) w *= FEW[id];

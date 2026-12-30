@@ -42,7 +42,7 @@ const cracked = (base, col, seed, cells = 3, w = 0.018) => { const c = hex(col),
 const grid = (base, col, glow, size) => { const c = hex(col), g = hex(glow); return tile((x, y) => { const u = x % size, v = y % size; return u === 0 || v === 0 ? c : u === 1 || v === 1 || u === size - 1 || v === size - 1 ? g : base[y * N + x]; }); };
 /** Galloni verso +x: 16 unità di passo, due bande. */
 const chevrons = (cols) => { const c = H(cols); return tile((x, y) => { const v = Math.abs((y & 31) - 15.5), u = (x + Math.floor(v) + 64) & 15; return c[u < 2 ? 0 : u < 6 ? 1 : u < 8 ? 2 : 3]; }); };
-const BOOST = () => chevrons(['#fff6b0', '#ffd23a', '#ff8a1e', '#c8371e']), RAMP = () => chevrons(['#ffffff', '#6ad0ff', '#2f86e8', '#2348a8']), GLIDE = () => chevrons(['#f4ffe0', '#7ae89a', '#22a878', '#176a68']);
+const BOOST = () => chevrons(['#fff6b0', '#ffd23a', '#ff8a1e', '#c8371e']), RAMP = () => chevrons(['#ffffff', '#6ad0ff', '#2f86e8', '#2348a8']);
 /** Antigravità: esagoni con giunti luminosi e un nucleo acceso. */
 const antigrav = (a, b, line, glow) => {
   const [A, B, L, G] = H([a, b, line, glow]);
@@ -63,6 +63,18 @@ const liquid = (cols, seed, frames, { cells = 4, crest = 0.1, speed = 1 } = {}) 
 const space = (cols, seed, frames) => { const [d, m, l, s1, s2] = H(cols); return Array.from({ length: frames }, (_, f) => { const t = tile((x, y) => step(n(x, y, 3, seed, 3), [d, m, l], [0.52, 0.68])); for (let i = 0; i < 30; i++) { const x = Math.floor(hash2(i, 5, seed) * N), y = Math.floor(hash2(i, 6, seed) * N), k = Math.sin(f / frames * TAU + i * 1.9); t[y * N + x] = i % 4 ? s1 : s2; if (i % 5 === 0 && k > 0) for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) t[wrap(y + b) * N + wrap(x + a)] = k > 0.6 ? s1 : l; } return t; }); };
 /** Città vista dall'alto: isolati bui con finestre accese. */
 const cityDeep = (frames) => { const [d, m, l, a, b, c] = H(['#0c0a24', '#15123a', '#221c52', '#ffd86a', '#ff4ac8', '#4af0ff']); return Array.from({ length: frames }, (_, f) => tile((x, y) => { const u = x & 15, v = y & 15, q = hash2(x >> 4, y >> 4, 3); if (u < 3 || v < 3) return (u === 1 && ((y + f * 2) & 7) < 2) ? c : (v === 1 && ((x - f * 2 + 64) & 7) < 2) ? b : d; if ((u & 3) === 1 && (v & 3) === 1 && hash2(x, y, 8) < 0.42) return hash2(x, y, 9) < 0.7 ? a : b; return q > 0.5 ? m : l; })); };
+
+/** Mare di nuvole visto dall'alto, su un riquadro di 256: a 64 si vedrebbe la griglia. A muoverlo basta la deriva del vuoto. cols = [fondo, basso, medio, alto, cima]. */
+const clouds = (cols, seed) => {
+  const M = 256, c = H(cols), v = new Float32Array(M * M), out = new Uint32Array(M * M);
+  for (let y = 0; y < M; y++) for (let x = 0; x < M; x++) { const w = fnoise(x, y, M, M, 3, seed + 7, 1) * 40; v[y * M + x] = fnoise((x + w) % M, (y + w * 0.7) % M, M, M, 5, seed, 3); }
+  // La luce viene da un lato: il bordo dei banchi che guarda là è più chiaro.
+  for (let y = 0; y < M; y++) for (let x = 0; x < M; x++) { const a = v[y * M + x]; out[y * M + x] = step(a + (a - v[((y + 5) & 255) * M + ((x + 4) & 255)]) * 0.9, c, [0.34, 0.45, 0.56, 0.66]); }
+  return out;
+};
+const CLOUDS = { rovine: ['#e8a47c', '#efb288', '#f4c094', '#f8cea2', '#fcdcb4'], crinale: ['#a2bcda', '#aec6e1', '#bbd1e8', '#c9dbee', '#d8e6f4'] };
+/** Massicciata: sassi piccoli e fitti di pochi toni vicini. */
+const ballast = (cols, seed) => { const [a, b, c, d] = H(cols), s = stones(['#010101', '#020202', '#030303', '#040404'], seed, 11, 0.9), k = H(['#010101', '#020202', '#030303']); return tile((x, y) => { const v = s[y * N + x]; return v === k[0] ? (n(x, y, 5, seed) > 0.5 ? d : a) : v === k[1] ? a : v === k[2] ? b : n(x, y, 4, seed + 3) > 0.52 ? c : b; }); };
 
 const rainbow = () => { // bande diagonali tenui con stelle: 8 tinte da 8 unità
   const c = H(['#ec7ca8', '#ee9880', '#eec47c', '#94cc90', '#70c4cc', '#7098e4', '#8c7ce4', '#c07cd6']), w = hex('#fff4d8');
@@ -112,8 +124,29 @@ const THEMES = {
     [SURF.WALL]: stones(['#cbb8ff', '#6a4cc0', '#7858d0', '#8a6ae0'], 4, 4, 1.3), [SURF.WATER]: space(['#120c34', '#170f40', '#1f1552', '#d8d0ff', '#ffe9a0'], 5, 1)[0],
     [SURF.VOID]: space(['#120c34', '#170f40', '#1f1552', '#d8d0ff', '#ffe9a0'], 5, 1)[0], [SURF.MUD]: patchy(['#54408c', '#604a9a', '#6e58aa', '#8a78c4'], { seed: 6 }),
     [SURF.SHALLOW]: patchy(['#5a6ad0', '#6a7adc', '#8094e8', '#c0ccff'], { seed: 7 }), [SURF.ICE]: null }),
+  // Coppa Bussola: lastre chiare sospese su un mare di nuvole dorate.
+  rovine: () => ({ kerb: ['#2f9a94', '#fbe8c0'], line: '#fff2d0', edgeLine: '#8a6440', fog: '#f4cfa0', side: '#a47c5c', voids: SURF.VOID,
+    [SURF.ROAD]: stones(['#a48662', '#c8aa80', '#ccae84', '#d0b38a', '#c4a57a'], 3, 4, 1.3), [SURF.OFFROAD]: grass(['#74924c', '#829e54', '#90ab5e', '#a8bc6c'], 2),
+    [SURF.WALL]: stones(['#7a5c44', '#b8966c', '#c4a278', '#ac8a62'], 4), [SURF.WATER]: liquid(['#3aa0a4', '#48b0b0', '#74ccc4', '#d0f4e8', '#309098'], 5, 1)[0],
+    [SURF.VOID]: patchy(CLOUDS.rovine.slice(0, 3), { cells: 3, seed: 5, sp: 0 }), [SURF.MUD]: patchy(['#a88454', '#b48e5c', '#c09a66', '#8f9a54'], { seed: 6, sp: 0.03 }),
+    [SURF.SHALLOW]: liquid(['#5cbcb8', '#6cc8c0', '#8cdace', '#c4f0e4'], 7, 1)[0], [SURF.ICE]: null }),
+  laguna: () => ({ kerb: ['#e8643c', '#fff2dc'], line: '#fff0d0', edgeLine: '#f0dcb0', fog: '#c4e4dc', voids: SURF.WATER,
+    [SURF.ROAD]: planks(['#6e5348', '#8c6c5a', '#9a7a66', '#a88872'], 3), [SURF.OFFROAD]: dunes(['#c4b078', '#d0bc84', '#dcca94', '#a89862'], 2),
+    [SURF.WALL]: stones(['#5e6a68', '#8a9a92', '#98a89e', '#7c8c86'], 4), [SURF.WATER]: liquid(['#147c80', '#1c8c8c', '#44b4a8', '#c4f4e0', '#106c74'], 5, 8),
+    [SURF.VOID]: liquid(['#147c80', '#1c8c8c', '#44b4a8', '#c4f4e0'], 5, 1)[0], [SURF.MUD]: patchy(['#7c7456', '#888060', '#968e6c', '#6a7a52'], { seed: 6, sp: 0.03 }),
+    [SURF.SHALLOW]: liquid(['#50b4a8', '#60c0b2', '#80d2c0', '#b8ecd8'], 7, 1)[0], [SURF.ICE]: null }),
+  scalo: () => ({ kerb: ['#e87a28', '#f4efe4'], line: '#ffe08a', edgeLine: '#f0d8a0', fog: '#a8b4c4', voids: SURF.VOID,
+    [SURF.ROAD]: asphalt(['#5c626e', '#666c78', '#707682'], 3), [SURF.OFFROAD]: ballast(['#7a6e68', '#8c8078', '#9c9088', '#665a56'], 2),
+    [SURF.WALL]: plates(['#3c4654', '#6a7888', '#788696', '#8c9aa8'], 4, false), [SURF.WATER]: liquid(['#3c5a70', '#48687e', '#6c8ca0', '#b8d0dc'], 5, 1)[0],
+    [SURF.VOID]: plates(['#1a1c26', '#22252f', '#2a2e3a', '#363c4a'], 6), [SURF.MUD]: patchy(['#5a4c44', '#665850', '#74645a', '#443a38'], { seed: 6, sp: 0.03 }),
+    [SURF.SHALLOW]: liquid(['#6c8494', '#7a92a2', '#90a8b6', '#b8ccd6'], 7, 1)[0], [SURF.ICE]: null }),
+  crinale: () => ({ kerb: ['#d8403c', '#ffffff'], line: '#ffffff', edgeLine: '#f0e4d0', fog: '#d4e6f4', side: '#8c8494', voids: SURF.VOID,
+    [SURF.ROAD]: patchy(['#8e7c70', '#9a887a', '#a69486', '#b8a898'], { seed: 3, sp: 0.02, cells: 4 }), [SURF.OFFROAD]: grass(['#5e9450', '#6aa05a', '#78ac66', '#94c07c'], 2),
+    [SURF.WALL]: stones(['#54525e', '#84828e', '#92909c', '#74727e'], 4), [SURF.WATER]: liquid(['#3a78b0', '#4886bc', '#6ca4d0', '#d0ecf8'], 5, 1)[0],
+    [SURF.VOID]: patchy(CLOUDS.crinale.slice(0, 3), { cells: 3, seed: 5, sp: 0 }), [SURF.MUD]: patchy(['#dce8f4', '#e8f1fa', '#f4f9ff', '#c4d6e8'], { seed: 6, cells: 3, sp: 0.01 }),
+    [SURF.SHALLOW]: patchy(['#8cc0e0', '#9ccce8', '#b4dcf0', '#dcf4fc'], { seed: 7 }), [SURF.ICE]: null }),
 };
-const VOID_ANIM = { neon: () => cityDeep(4), stelle: () => space(['#120c34', '#170f40', '#1f1552', '#d8d0ff', '#ffe9a0'], 5, 6) };
+const VOID_ANIM = { rovine: () => [clouds(CLOUDS.rovine, 5)], crinale: () => [clouds(CLOUDS.crinale, 9)], neon: () => cityDeep(4), stelle: () => space(['#120c34', '#170f40', '#1f1552', '#d8d0ff', '#ffe9a0'], 5, 6) };
 
 export function buildGround(theme) {
   const key = THEMES[theme] ? theme : 'prato', d = THEMES[key](), mats = {};
@@ -122,10 +155,10 @@ export function buildGround(theme) {
     mats[s] = Array.isArray(v) ? v[0] : v;
   }
   mats[SURF.ICE] = cracked(tile((x, y) => { const c = H(['#8cc8ea', '#9ad4f0', '#aadef4', '#d4f4fc']), w = Math.sin((x + y) * TAU / N * 1 + n(x, y, 3, 8) * 5); return w > 0.9 ? c[3] : step(n(x, y, 3, 5), c, [0.4, 0.62]); }), '#e4faff', 12, 3, 0.012);
-  mats[SURF.BOOST] = BOOST(); mats[SURF.RAMP] = RAMP(); mats[SURF.GLIDE] = GLIDE();
+  mats[SURF.BOOST] = BOOST(); mats[SURF.RAMP] = mats[SURF.GLIDE] = RAMP();
   mats[SURF.ANTIGRAV] = key === 'neon' ? antigrav('#3a2c84', '#33277a', '#4a86d8', '#8a50d8') : antigrav('#4a3a9c', '#423290', '#7a66d2', '#5fa4e0');
   const pit = d[d.voids];
-  return { mats, matsVoid: VOID_ANIM[key]?.() ?? (Array.isArray(pit) ? pit : [pit]), kerb: d.kerb, line: d.line, edgeLine: d.edgeLine, fog: d.fog };
+  return { mats, matsVoid: VOID_ANIM[key]?.() ?? (Array.isArray(pit) ? pit : [pit]), kerb: d.kerb, line: d.line, edgeLine: d.edgeLine, fog: d.fog, side: d.side };
 }
 
 // ---------- pareti ----------
@@ -140,6 +173,10 @@ const WALLS = {
     const t = stones(['#d4f0ff', '#6cb0e0', '#7cbce8', '#90caf0', '#a4d8f6'], 11, 4, 1.4), gap = hex('#d4f0ff'), s = hex('#ffffff'), sd = hex('#c8def2'), lit = hex('#b8e4fa');
     return wall(64, 32, (x, y) => { const drip = 6 + Math.sin(x * TAU / 32) * 2.4 + Math.sin(x * TAU / 12.8) * 2, c = t[y * N + x]; return y < drip - 1.4 ? s : y < drip ? sd : c !== gap && t[wrap(y - 1) * N + x] === gap ? lit : c; });
   },
+  // Cancello che devia: frecce accese che scorrono nel verso della parete, verso la strada aperta.
+  gate: () => { const [d, m, l, a, A, k] = H(['#231f30', '#3a344a', '#6a6280', '#ffb21e', '#ffe88a', '#141019']); return wall(64, 32, (x, y) => { if (y < 3) return l; if (y > 28) return k; if (y === 3 || y === 28) return d; const u = (((x + Math.abs(y - 15.5) - 1) % 32) + 32) % 32; return u < 10 ? (u > 2 && u < 7 ? A : a) : u < 12 || u > 30 ? d : m; }); },
+  // Transenna: due assi a strisce oblique bianche e rosse su telaio scuro. Vuol dire «di qui non si passa».
+  roadblock: () => { const [r, R, w, W, k, d] = H(['#e0202e', '#ff5a54', '#f2eee4', '#ffffff', '#1c1a24', '#4a4a5c']); return wall(64, 32, (x, y) => { const a = y < 13 ? y : y - 16; if (y > 28 || a < 0 || a > 12) return (x & 31) < 4 ? d : k; if (a === 0 || a === 12) return k; const red = (((x + a) % 16) + 16) % 16 < 8; return a < 3 ? (red ? R : W) : red ? r : w; }); },
   wood: () => { const t = planks(['#5a3820', '#84552e', '#956339', '#aa764a'], 7), k = hex('#3c2414'), l = hex('#c08c5c'), b = hex('#8a8fa2'); return wall(64, 32, (x, y) => (y < 3 ? l : y > 29 ? k : (x & 31) < 5 ? ((x & 31) === 0 || (x & 31) === 4 ? k : (y === 8 || y === 23) && (x & 31) === 2 ? b : hex('#7a4c2a')) : t[(y + 1) * N + x])); },
 };
 export const WALL_NAMES = Object.keys(WALLS);

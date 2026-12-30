@@ -4,19 +4,23 @@ import { NO_INPUT, PHASE } from '/shared/constants.js';
 import { angleDiff, lerp, lerpAngle, wrapAngle } from '/shared/math.js';
 import { wireInput } from '/shared/net/protocol.js';
 import { stepKart } from '/shared/sim/kart.js';
+import { driftAside } from '/shared/sim/collisions.js';
+import { POW, hasPow } from '/shared/sim/items/power.js';
+import { INK_WASH } from '/shared/sim/items/state.js';
 
 const RING = 256;
 const SNAP = 130;            // oltre questo scarto (ricomparsa, teletrasporto) non si addolcisce nulla
 const DECAY = 11;            // al secondo
 const MATCH = 40;            // tick entro cui un evento del server è lo stesso già previsto
 // stepKart non li scala: sul server lo fanno gli oggetti.
-const ITEM_TIMERS = ['starT', 'bulletT', 'inkT', 'ghostT', 'plantT', 'pepperT'];
+const ITEM_TIMERS = ['starT', 'bulletT', 'inkT', 'ghostT', 'plantT', 'pepperT', 'crateT', 'shieldT', 'cloudT', 'veilT'];
 /** Eventi che nascono in stepKart: per il proprio kart si sentono subito, e quelli uguali del server si scartano. */
 const LOCAL = new Set(['hop', 'driftStart', 'driftLevel', 'miniTurbo', 'boost', 'trick', 'land', 'wall', 'fall', 'respawn', 'glideStart', 'glideEnd']);
 
 const keyOf = (e) => (e.type === 'boost' ? `boost:${e.kind}` : e.type);
 
-export function createPredictor(race, idx, { step = stepKart } = {}) {
+/** `near(i, tick)`: dov'è un altro kart in quel tick, per scostarsene come fa il server quando ci si attraversa. */
+export function createPredictor(race, idx, { step = stepKart, near = null } = {}) {
   const kart = race.karts[idx];
   const hist = Array.from({ length: RING }, () => ({ tick: -1, packed: [0, 0], input: NO_INPUT, x: 0, y: 0, z: 0, ang: 0 }));
   const prev = { x: kart.x, y: kart.y, z: kart.z, ang: kart.ang };
@@ -33,7 +37,9 @@ export function createPredictor(race, idx, { step = stepKart } = {}) {
       const before = {};
       for (const f of ITEM_TIMERS) before[f] = kart[f];
       step(race, kart, input);
-      for (const f of ITEM_TIMERS) if (before[f] > 0 && kart[f] === before[f]) kart[f]--;
+      if (near) driftAside(race, kart, (o) => near(o.idx, t));
+      for (const f of ITEM_TIMERS) if (before[f] > 0 && kart[f] === before[f] && !(f === 'shieldT' && hasPow(kart, POW.scudo))) kart[f]--;
+      if (kart.inkT > 0 && kart.boostT > 0) kart.inkT = Math.max(0, kart.inkT - INK_WASH); // l'inchiostro potenziato toglie tenuta: deve finire insieme al server
     }
     const h = hist[t & (RING - 1)];
     h.x = kart.x; h.y = kart.y; h.z = kart.z; h.ang = kart.ang;

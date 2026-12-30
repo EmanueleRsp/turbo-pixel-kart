@@ -10,10 +10,10 @@ import { hashId, paintTerrain } from './builder.js';
 const NODE_STEP = 120, NODE_CLEAR = 30, LINK_CLEAR = 20;
 const BLOCKED = new Set([SURF.WALL, SURF.VOID, SURF.WATER]);
 
-/** Distanza in unità di ogni cella dalla più vicina cella bloccata (due passate, ottagonale). */
-function clearanceMap(surf) {
+/** Distanza in unità di ogni cella dalla più vicina cella bloccata, o di una delle superfici `stop` (due passate, ottagonale). */
+export function clearanceMap(surf, stop = BLOCKED) {
   const d = new Float32Array(GRID * GRID), D = CELL * Math.SQRT2;
-  for (let k = 0; k < d.length; k++) d[k] = BLOCKED.has(surf[k]) ? 0 : 1e6;
+  for (let k = 0; k < d.length; k++) d[k] = stop.has(surf[k]) ? 0 : 1e6;
   for (let y = 1; y < GRID; y++) for (let x = 1, k = y * GRID + 1; x < GRID - 1; x++, k++)
     if (d[k]) d[k] = Math.min(d[k], d[k - 1] + CELL, d[k - GRID] + CELL, d[k - GRID - 1] + D, d[k - GRID + 1] + D);
   for (let y = GRID - 2; y >= 0; y--) for (let x = GRID - 2, k = y * GRID + GRID - 2; x > 0; x--, k--)
@@ -51,6 +51,19 @@ function buildNodes(outline, clear) {
   return nodes.filter((_, i) => comp[i] === main).map((q) => ({ x: q.x, y: q.y, links: q.links.map((l) => remap.get(l)) }));
 }
 
+/** Ciò che la prova dei cristalli aggiunge all'arena: casse TNT, casse instabili, scatole con dentro sempre lo stesso oggetto. In battaglia non le legge nessuno. */
+const hurdles = (def) => ({ tnt: (def.tnt ?? []).map(([x, y]) => ({ x, y })), unstable: (def.unstable ?? []).map(([x, y]) => ({ x, y })), gifts: (def.gifts ?? []).map(([x, y, item]) => ({ x, y, item })) });
+
+/** La rampa da cui si arriva a un punto in aria: la più vicina tra quelle che ce l'hanno davanti, più in linea possibile. */
+export function rampTo(track, p) {
+  let best = null, near = Infinity;
+  for (const r of track.ramps) {
+    const c = Math.cos(r.ang), s = Math.sin(r.ang), dx = p.x - r.x, dy = p.y - r.y, f = dx * c + dy * s, l = Math.abs(dy * c - dx * s);
+    if (f > 0 && f + 3 * l < near && l < r.w / 2 + f * 0.6) { near = f + 3 * l; best = r; }
+  }
+  return best;
+}
+
 export const arenaOutline = (def) => smoothPolyline(def.outline, true, def.sharp ? 1 : 8);
 
 export function buildArena(def) {
@@ -65,7 +78,7 @@ export function buildArena(def) {
   const loc = (p) => (Array.isArray(p) ? { x: p[0], y: p[1], ang: p[2] ?? 0 } : p);
   const ctx = { path: [], cuts: [], openings: [], surf, isRoad, loc, keepOut: [], nearCut: () => false };
   const walls = buildWalls(ctx, [
-    { pts: outline, closed: true, divider: true, tex: def.rim.tex, h: def.rim.h },
+    ...(def.rim ? [{ pts: outline, closed: true, divider: true, tex: def.rim.tex, h: def.rim.h }] : []),
     ...def.walls.map((w) => ({ ...w, divider: true })),
   ]);
   const map = clearanceMap(surf);
@@ -85,9 +98,9 @@ export function buildArena(def) {
   const nodeClear = (x, y) => Math.min(clear(x, y), ...solids.map((o) => Math.hypot(o.x - x, o.y - y) - o.r));
   const nodes = buildNodes(outline, nodeClear);
 
-  // Partenze: 12 nodi ben distanziati attorno al centro, rivolti verso il centro.
+  // Partenze: 12 nodi ben distanziati attorno al centro, rivolti verso il centro. Chi ha acqua o buchi in mezzo le scrive: [x, y, verso].
   const paved = nodes.filter((q) => surf[Math.floor(q.y / CELL) * GRID + Math.floor(q.x / CELL)] === (def.floor ?? SURF.ROAD));
-  const starts = def.starts?.map(([x, y]) => ({ x, y, ang: Math.atan2(cy - y, cx - x) })) ?? Array.from({ length: 12 }, (_, i) => {
+  const starts = def.starts?.map(([x, y, ang = Math.atan2(cy - y, cx - x)]) => ({ x, y, ang: wrapAngle(ang) })) ?? Array.from({ length: 12 }, (_, i) => {
     const a = (i / 12) * TAU + TAU / 24, tx = cx + Math.cos(a) * def.startR, ty = cy + Math.sin(a) * def.startR;
     const q = paved.reduce((b, c) => (Math.hypot(c.x - tx, c.y - ty) < Math.hypot(b.x - tx, b.y - ty) ? c : b));
     return { x: q.x, y: q.y, ang: wrapAngle(Math.atan2(cy - q.y, cx - q.x)) };
@@ -97,15 +110,29 @@ export function buildArena(def) {
   const ring = resample([...circlePts(cx, cy, def.startR, 48), [cx + def.startR, cy]], 16).slice(0, -1);
   const path = ring.map(([x, y], i) => ({ x, y, ang: wrapAngle((i / ring.length) * TAU + Math.PI / 2), hw: 60, s: i * (polyLength([...ring, ring[0]]) / ring.length) }));
   return {
-    id: def.id, mirror: false, arena: true, length: 0, surf, edge, along: new Uint16Array(size), path, line: path.map((p) => ({ x: p.x, y: p.y, speed: 0.9 })),
-    starts, finish: { x: cx, y: cy, ang: 0, hw: 60 }, walls, boxes, coins, pads, ramps, decals: def.decals ?? [], scenery,
+    id: def.id, state: 1, mood: null, marks: [], mirror: false, arena: true, length: 0, surf, edge, along: new Uint16Array(size), path, line: path.map((p) => ({ x: p.x, y: p.y, speed: 0.9 })),
+    starts, finish: { x: cx, y: cy, ang: 0, hw: 60 }, walls, boxes, coins, letters: [], crates: [], crystals: (def.crystals ?? []).map(([x, y, z]) => ({ x, y, ...(z ? { z } : {}) })), ...hurdles(def), pads, ramps, decals: def.decals ?? [], scenery,
     hazards: (def.hazards ?? []).map((h) => placeHazard(ctx, h)), shortcuts: [], nodes, gaps: [],
   };
 }
 
-/** Rientro in arena: tra le partenze, quella più vicina a (x,y) se noto, altrimenti una scelta da s. */
-export function arenaRespawn(track, s = 0, x, y) {
-  const list = track.starts, i = Math.abs(Math.floor(s)) % list.length;
-  if (x === undefined) return { ...list[i] };
-  return { ...list.reduce((b, c) => (Math.hypot(c.x - x, c.y - y) < Math.hypot(b.x - x, b.y - y) ? c : b)) };
+const AROUND = [[0, 0], [16, 0], [-16, 0], [0, 16], [0, -16]];
+/** Vero se un kart fermo in (x,y) poggia tutto sul pavimento e non tocca nulla. */
+const openAt = (track, x, y) => AROUND.every(([dx, dy]) => {
+  const s = track.surf[Math.floor((y + dy) / CELL) * GRID + Math.floor((x + dx) / CELL)];
+  return !BLOCKED.has(s) && s !== SURF.RAMP && s !== SURF.GLIDE && s !== SURF.OFFROAD;
+}) && track.scenery.every((o) => !o.solid || Math.hypot(o.x - x, o.y - y) > o.r + 20);
+
+/**
+ * Rientro in arena: tra le partenze, quella più vicina a (x,y) se noto, altrimenti una scelta da s. Con `slot` ognuno ha il suo posto
+ * lì attorno; se è occupato da un muro vale lo stesso posto attorno alla partenza dopo.
+ */
+export function arenaRespawn(track, s = 0, x, y, slot = -1) {
+  const list = track.starts, first = list[Math.abs(Math.floor(s)) % list.length], from = x === undefined ? first : { x, y };
+  const near = [...list].sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y));
+  if (slot >= 0) for (const p of near) {
+    const qx = p.x + ((slot % 4) - 1.5) * 34, qy = p.y + ((Math.floor(slot / 4) % 3) - 1) * 34;
+    if (openAt(track, qx, qy)) return { ...p, x: qx, y: qy };
+  }
+  return { ...near[0] };
 }

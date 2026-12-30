@@ -1,17 +1,19 @@
 // Titolo: logo sopra una gara dimostrativa di soli bot; se la macchina arranca resta la strada dei menu.
-import { C, W, H, rect, ease, kerb } from './kit.js';
+import { C, W, H, rect, chip, ease, kerb } from './kit.js';
 import { drawRoad } from './scenery.js';
 import { padWord } from './pad-art.js';
 import { buildDrivers, raceConfig } from '../game/setup.js';
 import { createLocalSession } from '../game/local-session.js';
 import { TRACKS } from '/shared/constants.js';
+import { NEWS } from '/shared/news.js';
+import { CREDIT_LINE } from './words-own.js';
 
 const SHOT_SECONDS = 7;
 const SLOW_MS = 13;
 
 export function createTitleScreen(app) {
   const { art, input, audio, renderer } = app;
-  let t = 0, demo = null, token = 0, slow = 0, tooSlow = false, trackN = Math.floor(Math.random() * TRACKS.length), logo = null;
+  let t = 0, demo = null, token = 0, slow = 0, tooSlow = false, wanted = false, trackN = Math.floor(Math.random() * TRACKS.length), logo = null;
 
   async function loadDemo() {
     const mine = ++token;
@@ -24,7 +26,7 @@ export function createTitleScreen(app) {
     const track = TRACKS[trackN++ % TRACKS.length];
     try {
       const session = createLocalSession(raceConfig({ trackId: track.id, cls: '150', drivers, seed }), []);
-      await renderer.loadTrack(session.track, art);
+      await renderer.loadTrack(session.track, art, { states: session.states });
       if (mine !== token) return session.destroy();
       // Si entra a gara lanciata: il conto alla rovescia sul titolo non dice niente.
       for (let i = 0; i < 60 * 9; i++) session.race.step();
@@ -33,9 +35,15 @@ export function createTitleScreen(app) {
     } catch (e) { console.warn('Gara dimostrativa non disponibile:', e); tooSlow = true; }
   }
 
+  /** Le novità di una versione appena installata, se ci sono; poi chi gioca, o il menu. */
+  function leaveTitle() {
+    const next = () => app.go(app.save.accounts.length > 1 ? 'accounts' : 'main', { from: 'title' }), news = app.newsSeen.pending();
+    if (news.length) app.go('news', { news, first: true, next: () => { app.newsSeen.mark(); next(); } }); else next();
+  }
+
   return {
     music: 'menu',
-    enter() { t = 0; logo ||= art.logo(); if (!demo) loadDemo(); },
+    enter() { t = 0; wanted = false; logo ||= art.logo(); if (!demo) loadDemo(); },
     leave() { token++; demo?.session.destroy(); demo = null; },
     update(dt) {
       t += dt;
@@ -46,7 +54,9 @@ export function createTitleScreen(app) {
         renderer.handleEvents(demo.session.drainEvents().filter((e) => e.type !== 'lightning'));
         if (demo.session.race.isOver() || demo.t > 75) loadDemo();
       }
-      if (t > 0.3 && (m.ok || m.pause || p.pressed)) { audio.sfx('menuOk'); app.go('main'); }
+      // Mentre si prepara la gara dimostrativa i fotogrammi durano anche mezzo secondo: chi preme in quel momento non deve ripremere.
+      wanted ||= m.ok || m.pause || p.pressed;
+      if (t > 0.3 && wanted) { wanted = false; audio.sfx('menuOk'); app.autoFullscreen(); leaveTitle(); }
     },
     draw(ctx, dt) {
       if (demo) {
@@ -64,9 +74,20 @@ export function createTitleScreen(app) {
         const msg = input.device === 'touch' || matchMedia('(pointer: coarse)').matches ? 'Tocca per iniziare' : input.device === 'pad' ? `Premi ${padWord('A', input.padKind)} per iniziare` : 'Premi Invio per iniziare';
         art.text(ctx, msg, W / 2, 198, { color: C.white, shadow: C.ink, align: 'center', font: 'big' });
       }
+      if (CREDIT_LINE) {
+        const by = CREDIT_LINE, bw = Math.ceil(art.measure(by, { font: 'small' })) + 12;
+        chip(ctx, W - bw - 4, H - 40, bw, 14, 'rgba(21,15,43,.72)', 2);
+        art.text(ctx, by, W - 10, H - 37, { color: C.sand, shadow: null, align: 'right', font: 'small' });
+      }
+      if (app.season) {
+        const w = Math.ceil(art.measure(app.season.greet, { font: 'small' })) + 12;
+        chip(ctx, 4, H - 40, w, 14, C.yellow, 2);
+        art.text(ctx, app.season.greet, 10, H - 37, { color: C.ink, shadow: null, font: 'small' });
+      }
       rect(ctx, 0, H - 20, W, 20, C.ink);
       kerb(ctx, 0, H - 22, W, 4, t * 40);
       art.text(ctx, 'Da soli, fino a 4 sullo stesso schermo o fino a 12 in LAN', W / 2, H - 13, { color: C.sand, shadow: null, align: 'center', font: 'small' });
+      art.text(ctx, `v${NEWS[0].version}`, W - 8, H - 13, { color: C.lilac, shadow: null, align: 'right', font: 'small' });
     },
   };
 }

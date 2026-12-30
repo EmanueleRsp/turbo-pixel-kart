@@ -1,3 +1,4 @@
+import { LEGGERO, PESANTE } from '../own.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CELL, GRID, SURF } from '../../shared/constants.js';
@@ -67,7 +68,7 @@ test('muro diagonale: scivola via senza impuntarsi', () => {
 });
 
 test('urto tra kart: il pesante sposta il leggero, la quantità di moto non cresce dal nulla', () => {
-  const r = toGo(makeRace(openField(), { cc: 150, players: [player(0, { char: 'orso', body: 'carro' }), player(1, { char: 'rana', body: 'bolla' })] }));
+  const r = toGo(makeRace(openField(), { cc: 150, players: [player(0, { char: PESANTE, body: 'carro' }), player(1, { char: LEGGERO, body: 'bolla' })] }));
   const [a, b] = r.karts;
   place(a, 2000, 2000, 0.6, 300); place(b, 2000, 2034, -0.6, 300);
   const e = step(r, 6);
@@ -113,4 +114,19 @@ test('kart spinti contro un muro dal gruppo non lo attraversano', () => {
     for (const k of r.karts) worst = Math.max(worst, wallDepth(t, k));
   }
   assert.ok(worst <= 3, `penetrazione ${worst}`);
+});
+
+test('col gas premuto si scivola attorno a un tronco, ma tra due tronchi vicini ci si ferma invece di vibrare', () => {
+  const run = (trees) => {
+    const t = openField();
+    for (const [x, y] of trees) t.scenery.push({ kind: 'albero', x, y, scale: 1, solid: true, r: 16 });
+    const r = toGo(makeRace(t, { cc: 100 })), k = r.karts[0];
+    let quick = 0;
+    place(k, 1900, 2000, 0, 60);
+    step(r, 150, (_, i) => { if (i > 90) quick = Math.max(quick, Math.hypot(k.vx, k.vy)); return GAS; });
+    return { x: k.x, quick };
+  };
+  assert.ok(run([[2000, 2000]]).x > 2016);
+  const wedge = run([[2000, 1972], [2000, 2028]]);
+  assert.ok(wedge.x > 1980 && wedge.x < 2000 && wedge.quick < 20, `${wedge.x}, ${wedge.quick}`);
 });

@@ -1,12 +1,13 @@
 // Sessione di gara in rete (interfaccia: docs/CONTRATTI.md, sezione 3). Il server fa girare la gara; qui si mostra il
 // proprio kart previsto, gli altri dove li mette remote.js, e gli eventi al momento giusto.
-import { PHASE, TICK, NO_INPUT } from '/shared/constants.js';
+import { BATTLE, PHASE, TICK, NO_INPUT } from '/shared/constants.js';
 import { createRace } from '/shared/sim/race.js';
 import { SnapshotDecoder, OwnDecoder } from '/shared/net/codec.js';
 import { decodeFrame, encodeInputs } from '/shared/net/protocol.js';
 import { createClock } from './clock.js';
 import { createRemote } from './remote.js';
 import { createPredictor } from './predict.js';
+import { createEncore } from './encore.js';
 
 const BUTTONS = ['accel', 'brake', 'drift', 'item', 'look'];
 const REDUNDANT = 6;              // comandi ripetuti in ogni pacchetto
@@ -27,27 +28,30 @@ export function createNetSession(conn, start, { now = () => performance.now() } 
   // Chi guarda prende in prestito il kart che segue: viste, HUD e suoni non devono sapere che non lo guida.
   const localIdxs = [spectator ? 0 : me];
   const clock = createClock(), remote = createRemote();
-  const predictor = spectator ? null : createPredictor(race, me);
+  const beside = { x: 0, y: 0, z: 0, ang: 0 };
+  const predictor = spectator ? null : createPredictor(race, me, { near: (i, tick) => remote.truth(i, tick, beside) });
   const views = race.karts.map(() => ({}));
   const pose = { x: 0, y: 0, z: 0, ang: 0 };
   let snaps = new SnapshotDecoder(), owns = new OwnDecoder();
   let input = { ...NO_INPUT }, latch = {}, watchDir = 0;
   let queue = [], out = [];
   let dead = false, asked = false, lastUpdate = null, lastFrameAt = null, driving = false, applied = null, first = true, stale = false, resyncing = false;
-  let sendTick = 0, calls = 0, told = false;
+  let sendTick = 0, calls = 0, told = false, encore = null;
   const overFns = new Set();
   const offs = [conn.on('frame', onFrame), conn.on('rtt', (ms) => clock.addRtt(ms)), conn.on('status', onStatus)];
   conn.pingEvery = PING_RACE;
 
   function onStatus(status) {
     if (status !== 'dentro') { stale = true; driving = false; }
-    if (status === 'chiuso' || status === 'fermo') finish(conn.error || 'Collegamento perso.');
+    if (status === 'chiuso' || status === 'fermo') { session.closed = status === 'chiuso'; finish(conn.error || 'Collegamento perso.'); }
   }
 
-  function finish(reason = '') {
+  /** `final`: {order, late} del server, l'ordine d'arrivo con cui ha chiuso la gara: la tabella di tutti finisce uguale. */
+  function finish(reason = '', final = null) {
     if (session.over) return;
     session.over = true;
     session.reason = reason;
+    if (final?.order?.length === race.karts.length && final.late?.length === race.karts.length) session.final = { order: final.order, late: final.late };
     // Gara interrotta (l'ospite l'ha chiusa, il server non c'è più): per chi la mostra è finita, come le altre.
     race.phase = PHASE.FINISHED;
     for (const fn of overFns) fn(reason);
@@ -80,6 +84,7 @@ export function createNetSession(conn, start, { now = () => performance.now() } 
     }
     lastFrameAt = at;
     clock.arrival(snap.tick, at, own ? head.margin : null);
+    followTrack(snap);
     remote.push(snap, shownTick());
     for (const e of snap.events) queue.push(e);
     if (queue.length > MAX_EVENTS) queue.splice(0, queue.length - MAX_EVENTS);
@@ -93,6 +98,14 @@ export function createNetSession(conn, start, { now = () => performance.now() } 
       if (driving) stopDriving();
       if (own) Object.assign(predictor.kart, own);
     }
+  }
+
+  /** La pista la cambia il server. Va adottata prima di rieseguire i comandi: da quel tick in poi il proprio kart corre già su quella nuova. */
+  function followTrack(snap) {
+    race.stateWarn = snap.stateWarn;
+    if (snap.trackState === race.trackState || !race.states[snap.trackState - 1]) return;
+    race.trackState = snap.trackState;
+    race.stateTick = snap.tick;
   }
 
   function beginDriving(tick, own, go) {
@@ -121,6 +134,7 @@ export function createNetSession(conn, start, { now = () => performance.now() } 
 
   function update(nowMs = now()) {
     if (dead) return;
+    if (session.over) { if (session.final) (encore ||= createEncore(race)).update(now(), views); return; }
     asked = true;
     // «Pronto» solo dopo un disegno intero: il primo è il più pesante e, su un computer lento, si mangerebbe il conto alla rovescia.
     if (!told && ++calls > WARM_CALLS) { told = true; conn.send({ t: 'loaded', race: start.race }); }
@@ -142,7 +156,7 @@ export function createNetSession(conn, start, { now = () => performance.now() } 
       while (predictor.tick < goal) { out.push(...predictor.advance(merged())); n++; }
       if (n) conn.sendBytes(encodeInputs(predictor.tick, predictor.recent(Math.min(12, REDUNDANT + n))));
     } else if (!spectator && !race.karts[me].finished && !race.karts[me].out) {
-      // Il kart è in mano al bot (rientro, scheda nascosta): i comandi che arrivano al server lo riprendono.
+      // Non si guida ancora (rientro, scheda nascosta): i comandi che arrivano al server dicono che si è tornati.
       const goal = Math.max(remote.latest.tick, Math.floor(tick));
       if (goal > sendTick) { sendTick = goal; const p = merged(); conn.sendBytes(encodeInputs(goal, [pack(p)])); }
     }
@@ -195,7 +209,7 @@ export function createNetSession(conn, start, { now = () => performance.now() } 
       race.countdown = Math.max(0, last.countdown - ahead);
       if (race.countdown === 0) race.phase = PHASE.RACING;
     }
-    race.timeLeft = last.timeLeft > 0 ? Math.max(0, last.timeLeft - ahead) : 0;
+    race.timeLeft = last.timeLeft > 0 ? Math.min(BATTLE.seconds * TICK, Math.max(0, last.timeLeft - ahead)) : 0;   // prima del via si disegna un istante passato: non sono 3:01
     race.tick = Math.max(0, Math.floor(tick));
     race.hazardTick = Math.max(0, last.hazardTick + Math.floor(tick) - last.tick);
   }
@@ -214,9 +228,11 @@ export function createNetSession(conn, start, { now = () => performance.now() } 
 
   // --- interfaccia -----------------------------------------------------------------------------------------------
   const session = {
-    kind: 'net', race, track: race.track, config: race.config, localIdxs, raceId: start.race,
-    spectator, waiting: { ready: 0, total: 0 }, over: false, reason: '', paused: false,
+    kind: 'net', race, states: race.states, config: race.config, localIdxs, raceId: start.race,
+    spectator, waiting: { ready: 0, total: 0 }, final: null, over: false, reason: '', closed: false, paused: false,
     clock, remote, predictor,
+    /** Pista dello stato attuale: cambia durante la gara. */
+    get track() { return race.track; },
     get driving() { return driving; },
     /** La schermata di gara ha già cominciato a farla avanzare. */
     get begun() { return asked; },
@@ -242,7 +258,7 @@ export function createNetSession(conn, start, { now = () => performance.now() } 
       const tick = shownTick() ?? 0;
       return {
         tick: race.tick, time: tick / TICK, phase: race.phase, countdown: race.countdown,
-        karts: views, entities: race.entities, boxes: race.boxes, coinsT: race.coinsT, race,
+        karts: views, entities: race.entities, boxes: race.boxes, coinsT: race.coinsT, trackState: race.trackState, stateWarn: race.stateWarn, race,
       };
     },
     drainEvents() { const e = out; out = []; return e; },

@@ -1,8 +1,12 @@
 {
   "name": "turbo-pixel-kart",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Gioco di kart in pixel art, giocabile da soli, fino a quattro sullo stesso schermo e in LAN",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EmanueleRsp/turbo-pixel-kart.git"
+  },
   "private": true,
   "type": "module",
   "engines": {
@@ -10,7 +14,7 @@
   },
   "scripts": {
     "start": "node server/index.js",
-    "test": "node --test \"test/**/*.test.js\""
+    "test": "node --test --test-concurrency=4 \"test/**/*.test.js\""
   },
   "dependencies": {
     "ws": "^8.23.4"

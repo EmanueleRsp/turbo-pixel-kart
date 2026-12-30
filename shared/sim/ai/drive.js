@@ -1,8 +1,9 @@
 // Guida in gara: segue il binario scelto, derapa, frena, salta, plana, prende le scorciatoie e si sblocca.
-import { DRIFT_LEVELS, MODE, PHASE } from '../../constants.js';
+import { DRIFT_LEVELS, MODE, PHASE, isFast } from '../../constants.js';
 import { approach, clamp } from '../../math.js';
 import { cruiseSpeed } from '../kart.js';
-import { LEAD, TAIL, along, courseOf, deadly, lateral, projectOn, surfAtXY } from './course.js';
+import { TAIL, along, courseOf, deadly, lateral, projectOn, surfAtXY } from './course.js';
+import { brakingLimit, cutFits, roomToRun } from './fast.js';
 import { chooseLane, laneAt } from './lanes.js';
 import { pilotOf } from './persona.js';
 import { aimAt, cornerSpeed } from './wheel.js';
@@ -46,7 +47,7 @@ function follow(race, k, course) {
   if (ai.cut > 0) {
     const r = course.rails[ai.cut], ds = along(main, ai.i, r.inI);
     if (ds < -60) ai.cut = -1;
-    else if (ds < (LEAD - 2) * main.step) { if (commit(race, k, r)) { ai.rail = ai.cut; ai.i = 0; } else ai.cut = -1; }
+    else if (ds < (r.lead - 2) * main.step) { if (commit(race, k, r)) { ai.rail = ai.cut; ai.i = 0; } else ai.cut = -1; }
     return;
   }
   for (let c = 1; c < course.rails.length; c++) {
@@ -79,12 +80,12 @@ const hasRush = (k) => k.starT > 100 || k.pepperT > 60 || (!!k.items[0] && !(k.r
 
 function wantsCut(race, k, r) {
   const skill = k.skill ?? 0.6;
-  if (k.finished || k.shrinkT > 60 || k.spinT > 0) return false;
+  if (k.finished || k.shrinkT > 60 || k.spinT > 0 || !cutFits(race, k, r)) return false;
   if (r.needsBoost) return hasRush(k) && race.rng.next() < 0.45 + 0.6 * skill;
   return race.rng.next() < 0.15 + 0.35 * skill + 0.35 * pilotOf(k).cuts;
 }
-/** Ultimo controllo all'imbocco: il turbo c'è ancora? */
-const commit = (race, k, r) => k.spinT === 0 && k.speed > 120 && (!r.needsBoost || hasRush(k));
+/** Ultimo controllo all'imbocco: il turbo c'è ancora? E a 200cc, planando col turbo non si frena: si tirerebbe dritto. */
+const commit = (race, k, r) => k.spinT === 0 && k.speed > 120 && (!r.needsBoost || hasRush(k)) && !(isFast(race.config.cc) && k.gliding && k.speed > cruiseSpeed(race, k) * 1.2);
 
 // --- Derapata -------------------------------------------------------------------------------------------------------
 function wantsDrift(race, k, r, v) {
@@ -129,9 +130,10 @@ function endDrift(k, wait = 8) { k.ai.dir = 0; k.ai.dirT = 0; k.ai.noDrift = wai
 
 // --- Velocità -------------------------------------------------------------------------------------------------------
 function handleSpeed(race, k, r, v, out) {
-  const ai = k.ai, skill = k.skill ?? 0.6, reach = 40 + v * 0.42, drifting = k.drift !== 0 || ai.dir !== 0;
+  const ai = k.ai, skill = k.skill ?? 0.6, reach = 40 + v * 0.42, drifting = k.drift !== 0 || ai.dir !== 0, fast = isFast(race.config.cc);
   let limit = Infinity;
-  for (let d = 16; d < reach; d += 32) {
+  if (fast) limit = brakingLimit(race, k, r, v, drifting);
+  else for (let d = 16; d < reach; d += 32) {
     const j = ai.i + Math.round(d / r.step);
     if (!r.closed && j >= r.n) break;
     const i = r.closed ? j % r.n : j;
@@ -143,7 +145,11 @@ function handleSpeed(race, k, r, v, out) {
   if (leap) limit = Math.min(limit, cruiseSpeed(race, k) * 0.95);
   const off = Math.abs(aim.err);
   if (off > 1.1 && v > 120) limit = Math.min(limit, 130);
-  if (v > limit * (leap ? 1.02 : 1.12)) { out.accel = false; out.brake = true; } else if (v > limit) out.accel = false;
+  // Tutto sterzo e ancora non basta: si sta andando larghi.
+  if (fast && k.onGround && Math.abs(aim.need) > 1.8 && v > cruiseSpeed(race, k) * 0.6) limit = Math.min(limit, v * 0.9);
+  // Col turbo acceso alzare il gas non basta: il kart spinge da solo.
+  const slack = leap ? 1.02 : fast ? (k.boostT > 0 ? 1 : 1.05) : 1.12;
+  if (v > limit * slack) { out.accel = false; out.brake = true; } else if (v > limit) out.accel = false;
 }
 
 /** Sull'orlo: se tra poco si cade, si molla la derapata, si torna verso il centro e semmai si frena. */
@@ -162,9 +168,10 @@ function avoidEdge(race, k, r, v, out) {
 }
 
 // --- Aria -----------------------------------------------------------------------------------------------------------
-function handleAir(race, k, out) {
+function handleAir(race, k, r, out) {
   const ai = k.ai, skill = k.skill ?? 0.6;
   if (k.trickOk > 0 && !k.tricked) {
+    if (!ai.trick && isFast(race.config.cc) && !roomToRun(race, k, r)) ai.trick = -1;
     if (!ai.trick) ai.trick = race.rng.next() < 0.25 + 0.75 * skill ? Math.round(race.rng.range(3, 24 - 14 * skill)) + 1 : -1;
     ai.dir = 0;
     out.drift = ai.trick > 0 && --ai.trick === 0 && !k.prevDrift;
@@ -173,7 +180,7 @@ function handleAir(race, k, out) {
   } else if (k.onGround) ai.trick = 0;
   if (!k.gliding) {
     // Dopo un salto si atterra già in derapata se la strada piega subito: il tasto va tenuto giù prima di toccare terra.
-    const r = courseOf(race.track).rails[ai.rail], j = ai.i + Math.round((k.speed * 0.25) / r.step), i = r.closed ? j % r.n : Math.min(j, r.n - 1), arc = r.arc[i];
+    const j = ai.i + Math.round((k.speed * 0.25) / r.step), i = r.closed ? j % r.n : Math.min(j, r.n - 1), arc = r.arc[i];
     if ((ai.trick === -1 || k.tricked || !k.trickOk) && k.vz < 0 && !k.hopT && ((Math.abs(arc) > 0.8 && aim.err * arc > 0) || Math.abs(aim.err) > 0.4)) {
       ai.dir = Math.sign(aim.err); ai.dirT = 0;
       out.drift = true; out.steer = ai.dir * Math.max(0.5, out.steer * ai.dir);
@@ -189,8 +196,8 @@ function handleAir(race, k, out) {
 }
 
 // --- Incastri -------------------------------------------------------------------------------------------------------
-/** true se sta facendo manovra e i comandi sono già decisi. */
-export function unstick(race, k, out) {
+/** true se sta facendo manovra e i comandi sono già decisi. `err`: angolo tra il muso e la meta. */
+export function unstick(k, out, err) {
   const ai = k.ai;
   if (k.spinT > 0 || k.respawnT > 0 || k.bulletT > 0 || k.stallT > 0 || k.squashT > 100) { ai.stuck = 0; return false; }
   if (ai.back > 0) {
@@ -198,8 +205,8 @@ export function unstick(race, k, out) {
     out.accel = false; out.brake = true; out.drift = false; out.steer = ai.backDir;
     return true;
   }
-  if (Math.abs(aim.err) > 1.9 && k.speed < 70 && k.onGround) { // girato dalla parte sbagliata: ci si ferma e si fa la giravolta sul posto
-    out.accel = k.speed < 42; out.brake = k.speed > -42; out.drift = false; out.steer = Math.sign(aim.err);
+  if (Math.abs(err) > 1.9 && k.speed < 70 && k.onGround) { // girato dalla parte sbagliata: ci si ferma e si fa la giravolta sul posto
+    out.accel = k.speed < 42; out.brake = k.speed > -42; out.drift = false; out.steer = Math.sign(err);
     if (++ai.stuck < STUCK_TICKS * 2) return true;
   }
   ai.stuck = Math.abs(k.speed) < 42 ? ai.stuck + 1 : Math.max(0, ai.stuck - 3);
@@ -207,14 +214,14 @@ export function unstick(race, k, out) {
   if (ai.stuck < STUCK_TICKS) return false;
   ai.stuck = 0; ai.jams += 1;
   // In retromarcia lo sterzo è invertito: si gira dal lato opposto per finire col muso verso la meta. Se non basta, si prova l'altro.
-  ai.backDir = (aim.err >= 0 ? -1 : 1) * (ai.jams > 2.5 ? -1 : 1);
+  ai.backDir = (err >= 0 ? -1 : 1) * (ai.jams > 2.5 ? -1 : 1);
   ai.back = Math.round(BACK_TICKS * Math.min(2, 0.6 + ai.jams * 0.4));
   return false;
 }
 
 // --- Insieme --------------------------------------------------------------------------------------------------------
 export function driveRace(race, k, out) {
-  const ai = k.ai, course = courseOf(race.track);
+  const ai = k.ai, course = courseOf(race.track, race.config.cc);
   follow(race, k, course);
   const r = course.rails[ai.rail], v = Math.max(0, k.speed);
   if (--ai.think <= 0) { ai.think = THINK; ai.want = chooseLane(race, k, course); }
@@ -228,17 +235,19 @@ export function driveRace(race, k, out) {
   const p = ahead(course, ai, k, look);
   aimAt(race, k, p.x, p.y, aim);
   out.accel = true; out.steer = aim.steer;
-  if (race.phase !== PHASE.COUNTDOWN && unstick(race, k, out)) return;
+  if (race.phase !== PHASE.COUNTDOWN && unstick(k, out, aim.err)) return;
   handleDrift(race, k, r, v, out);
   handleSpeed(race, k, r, v, out);
   avoidEdge(race, k, r, v, out);
-  if (!k.onGround) handleAir(race, k, out); else ai.trick = 0;
+  if (!k.onGround) handleAir(race, k, r, out); else ai.trick = 0;
 }
 
 /** Tratto dritto davanti per `d` unità: lì un turbo rende davvero. */
 export function straightAhead(race, k, d) {
   if (race.config.mode === MODE.BATTLE) return true;
-  const r = courseOf(race.track).rails[k.ai.rail], m = Math.round(d / r.step);
+  const r = courseOf(race.track, race.config.cc).rails[k.ai.rail];
+  if (isFast(race.config.cc)) return roomToRun(race, k, r);
+  const m = Math.round(d / r.step);
   let bend = 0;
   for (let q = 1; q <= m; q += 2) {
     const j = k.ai.i + q;

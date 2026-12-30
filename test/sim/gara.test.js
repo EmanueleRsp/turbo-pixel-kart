@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { VESTITO } from '../own.js';
+import { cleanLook } from '../../shared/look.js';
 import assert from 'node:assert/strict';
 import { SURF, TICK } from '../../shared/constants.js';
 import { dropRespawn, hitKart } from '../../shared/sim/kart.js';
@@ -94,11 +96,11 @@ test('contromano segnalato una volta e poi tolto', () => {
   assert.equal(k.wrongWay, false);
 });
 
-test('la gara chiude 45 s dopo il primo umano, gli altri in ordine di progresso', () => {
+test('la gara chiude 30 s dopo il primo umano, gli altri in ordine di progresso', () => {
   const r = toGo(makeRace(track, { n: 3, laps: 1 }));
   let first = 0;
   while (!r.isOver() && r.tick < 9000) { drive(r, 1, (k) => (k.idx === 0 ? pilot(r, k) : k.idx === 1 && r.tick < 700 ? GAS : ctl())); if (!first && r.karts[0].finished) first = r.tick; }
-  assert.equal(r.tick - first, 45 * TICK);
+  assert.equal(r.tick - first, 30 * TICK);
   assert.equal(r.finishOrder.length, 3); assert.equal(r.finishOrder[0], 0);
   assert.ok(r.karts[r.finishOrder[1]].prog >= r.karts[r.finishOrder[2]].prog);
 });
@@ -182,6 +184,18 @@ test('stesso seme e stessi comandi, stesso stato; istantanea esatta e prosecuzio
   assert.notDeepEqual(c.karts[0].items, a.karts[0].items, 'nessun oggetto condiviso con l’istantanea');
 });
 
+test('aspetto: sul kart e nelle istantanee, sconosciuti tolti, la gara non cambia', () => {
+  const looks = [{ ...VESTITO, paint: 'oro', rarity: 4, shiny: true, horn: 'nave', party: 'stelle', charm: 'dado', livery: 'fiamme' }, { hat: 'constructor', eyes: 7 }, {}, { hat: null, eyes: '' }];
+  const make = (dressed) => toGo(makeRace(track, { players: looks.map((l, i) => player(i, { bot: true, ...(dressed ? l : {}) })) }));
+  const a = make(true), b = make(false), look = (r) => r.karts.map((k) => cleanLook(k));
+  assert.deepEqual(look(a), looks.map((l) => cleanLook(l)));
+  for (const key in VESTITO) assert.equal(a.karts[0][key], VESTITO[key], key);
+  for (let i = 0; i < 900; i++) { a.step(); b.step(); }
+  assert.deepEqual(a.karts.map((k) => ({ ...k, ...cleanLook() })), b.karts.map((k) => ({ ...k })));
+  b.applySnapshot(JSON.parse(JSON.stringify(a.snapshot())));
+  assert.deepEqual(look(b), look(a));
+});
+
 test('comandi malformati non rompono nulla', () => {
   const r = toGo(makeRace(track));
   for (const bad of [null, undefined, {}, { steer: NaN, accel: 1 }, { steer: 'x' }, { steer: 1e9, aim: 'su' }, 5]) { r.setInput(0, bad); r.step(); }
@@ -206,4 +220,16 @@ test('prestazioni: 12 kart sotto 1 ms a tick', () => {
   drive(r, 3000);
   const ms = (performance.now() - t0) / 3000;
   assert.ok(ms < 1, `${ms.toFixed(3)} ms a tick`);
+});
+
+test('al traguardo il conto delle monete è chiuso: non se ne raccolgono e non se ne perdono', () => {
+  const p = track.path[40], coined = { ...track, coins: [{ x: p.x, y: p.y }] };
+  for (const finished of [false, true]) {
+    const [r, k] = lone({}, coined); k.coins = 4; k.finished = finished;
+    place(k, p.x, p.y, p.ang, 0); r.step();
+    assert.equal(k.coins, finished ? 4 : 5); assert.equal(r.coinsT[0] === 0, finished, 'quella in pista resta a chi corre');
+    const own = k.coins; hitKart(r, k, 'spin'); assert.equal(k.coins, finished ? own : own - 3);
+    r.entities.push({ eid: 999, type: 'moneta', x: k.x, y: k.y, z: 0, vx: 0, vy: 0, vz: 0, ang: 0, r: 8, owner: -1, t: 999, ttl: 500 }); Object.assign(k, { coins: 4, stunT: 0 }); r.step();
+    assert.equal(k.coins, finished ? 4 : 5, 'nemmeno quelle cadute agli altri');
+  }
 });

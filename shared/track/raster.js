@@ -56,9 +56,13 @@ export function roadField(path, length, reach) {
     const R = Math.max(a.hw, b.hw) + reach, R2 = R * R;
     const [c0, c1] = cellRange(Math.min(a.x, b.x) - R, Math.max(a.x, b.x) + R);
     const [r0, r1] = cellRange(Math.min(a.y, b.y) - R, Math.max(a.y, b.y) + R);
+    // Più vicine a questo tratto che ai vicini sono solo le celle di fianco: il margine copre lo spicchio tra due tratti in curva.
+    const slack = R * 0.25 * Math.sqrt(l2), steep = Math.abs(dx) < 1e-6;
     for (let r = r0; r <= r1; r++) {
       const oy = (r + 0.5) * CELL - a.y;
-      for (let c = c0, k = r * GRID + c0; c <= c1; c++, k++) {
+      const p = steep ? 0 : (-slack - oy * dy) / dx, q = steep ? 0 : (l2 + slack - oy * dy) / dx;
+      const from = steep ? c0 : Math.max(c0, Math.floor((a.x + Math.min(p, q)) / CELL - 1)), to = steep ? c1 : Math.min(c1, Math.ceil((a.x + Math.max(p, q)) / CELL));
+      for (let c = from, k = r * GRID + from; c <= to; c++, k++) {
         const ox = (c + 0.5) * CELL - a.x;
         let t = (ox * dx + oy * dy) / l2;
         t = t < 0 ? 0 : t > 1 ? 1 : t;

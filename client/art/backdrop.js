@@ -168,5 +168,54 @@ const THEMES = {
     for (let i = 0; i < 22; i++) { const x = Math.floor(i * 64 + hash2(i, 1) * 36); for (let k = 0; k < 3; k++) { const h = Math.floor(8 + hash2(i, k + 2) * 25), w = 2 + Math.floor(hash2(i, k + 6) * 3), cx = x + (k - 1) * (w + 3), lean = (k - 1) * 0.22; for (let z = 0; z < h; z++) { const q = z > h - w * 1.6 ? Math.max(0, (h - z) / 1.6) : w; for (let a = -q; a <= q; a++) setW(near, cx + a + z * lean, near.h - 1 - z, a < -q * 0.5 ? K[0] : a < q * 0.2 ? K[1] : z < 5 ? K[3] : K[2]); } } }
     return { sky: b, layers: [near] };
   },
+  // Alba dorata sopra un mare di nuvole, con pezzi di santuario sospesi.
+  rovine() {
+    const s = sky(['#4a7cb4', '#74a0c4', '#a8c0c4', '#e0ceac', '#f6c886', '#f8b070', '#f49c6c']);
+    for (let r = 46; r > 25; r -= 5) discW(s, 770, 108, r, hex('#ffdf9c'), (x, y) => bayer(x, y) < 0.42 - r * 0.006); discW(s, 770, 108, 23, hex('#fff0bc')); discW(s, 770, 108, 19, hex('#fffbe0'));
+    for (let i = 0; i < 8; i++) cloud(s, i * 128 + hash2(i, 1) * 60, 74 + hash2(i, 2) * 50, 66 + hash2(i, 3) * 60, ['#fff2d8', '#fad8b0', '#e8b490'], i + 3);
+    const far = layer(FAR, 104), floatIsle = (L, x, y, w, seed, lit, mid, low, top) => { const [a, b, c, g] = H([lit, mid, low, top]);
+      for (let i = -w; i <= w; i++) { const u = Math.abs(i) / w, d = (1 - u ** 1.4) * w * 0.9 * (0.75 + hash2(i >> 1, seed) * 0.4) + 2; for (let z = 0; z < d; z++) setW(L, x + i, y + z, z < 2 ? g : i < -w * 0.15 + hash2(z >> 2, seed) * 5 ? a : i > w * 0.4 || z > d * 0.72 ? c : b); }
+      const n = 2 + Math.floor(hash2(seed, 4) * 3); for (let k = 0; k < n; k++) { const h = Math.floor(w * (0.5 + hash2(k, seed) * 0.6)), X = Math.round(x + (k - (n - 1) / 2) * w * 0.5), t = Math.max(2, Math.round(w * 0.13)); rectW(L, X, y - h, t, h, b); rectW(L, X, y - h, 1, h, a); rectW(L, X - 1, y - h - 2, t + 2, 2, a); if (k && hash2(k, seed + 1) > 0.3) rectW(L, Math.round(X - w * 0.5), y - h - 4, Math.round(w * 0.5) + t, 2, b); } };
+    for (let i = 0; i < 9; i++) floatIsle(far, Math.floor(i * 128 + 30 + hash2(i, 1) * 60), Math.floor(34 + hash2(i, 2) * 40), Math.floor(9 + hash2(i, 3) * 14), i + 2, '#d8ac8c', '#c09480', '#a07c7c', '#b4a878');
+    // Acquedotto spezzato che si perde nella foschia.
+    const [q, q2, q3] = H(['#c49c84', '#d8b494', '#a88078']); for (let x = 380; x < 700; x++) { const u = (x - 380) % 32, h = 40; if ((x > 520 && x < 566) || x > 664) continue; for (let z = 0; z < h; z++) { const arch = u > 5 && u < 27 && z < 24 + Math.sqrt(Math.max(0, 121 - (u - 16) ** 2)) * 0.9; if (!arch) setW(far, x, far.h - 1 - z, z > h - 3 || u === 0 ? q2 : u > 28 ? q3 : q); } }
+    const near = layer(NEAR, 40); for (const [w, base, seed, c] of [[62, 20, 11, ['#fbdcac', '#f0bc88', '#dc9870']], [74, 38, 23, ['#fff0cc', '#fad4a0', '#ecae7c']]]) for (let i = 0; i * w * 0.62 < NEAR; i++) cloud(near, i * w * 0.62 + hash2(i, seed) * 20, near.h, w * (0.8 + hash2(i, seed + 1) * 0.5), c, i + seed), rectW(near, 0, near.h - Math.floor(base * 0.14), NEAR, Math.floor(base * 0.14), hex(c[1]));
+    return { sky: s, layers: [far, near] };
+  },
+  // Mattino velato sulla laguna: casette su palafitte, canneti e pini marittimi.
+  laguna() {
+    const s = sky(['#2a7ea8', '#4498b4', '#6cb4be', '#98ccc6', '#c0dcc8', '#e4e8c8', '#f8ecc4']);
+    discW(s, 250, 96, 19, hex('#fff0b4')); discW(s, 250, 96, 15, hex('#fffbe0')); for (let i = 0; i < 16; i++) streak(s, i * 64 + hash2(i, 1) * 40, Math.floor(48 + hash2(i, 2) * 84), 50 + hash2(i, 3) * 90, ['#c8e4dc', '#eef0d8', '#a4d0cc'][i % 3]);
+    for (let i = 0; i < 9; i++) { const x = 420 + i * 13 + hash2(i, 4) * 8, y = 60 + Math.abs(i - 4) * 5; for (const k of [-3, -2, -1, 1, 2, 3]) setW(s, x + k, y - (Math.abs(k) === 2 ? 1 : 0), hex('#4a6c78')); setW(s, x, y + 1, hex('#4a6c78')); }
+    const far = layer(FAR, 60), [w1, w2, w3] = H(['#a8dcd0', '#6cc0b8', '#48a4a4']); hills(far, 26, 8, 7, 5, ['#9cc8bc', '#84b8b0', '#74a8a6', '#669a9c']);
+    for (let y = 0; y < 13; y++) for (let x = 0; x < FAR; x++) setW(far, x, far.h - 13 + y, hash2(x >> (1 + (y >> 2)), y, 4) > 0.95 ? w1 : y < 1 ? w1 : y < 6 ? w2 : w3);
+    // Paese di pescatori: case strette e colorate sull'acqua.
+    for (const [x0, n] of [[120, 9], [520, 12], [900, 7]]) for (let i = 0; i < n; i++) { const w = 9 + Math.floor(hash2(i, x0) * 6), h = 11 + Math.floor(hash2(i, x0 + 1) * 11), x = x0 + i * 13, y = far.h - 12 - h, c = ['#e88a6c', '#f0c070', '#8cc0b0', '#e8e0c8', '#c87a88'][Math.floor(hash2(i, x0 + 2) * 5)]; rectW(far, x, y, w, h, hex(c)); rectW(far, x + w - 2, y, 2, h, mix(c, '#4a5a78', 0.34)); for (let k = 0; k < 4; k++) rectW(far, x - 1 + k, y - 1 - k, Math.max(1, w + 2 - k * 2), 1, hex(k % 2 ? '#b0584c' : '#c46858')); rectW(far, x + 2, y + 3, 2, 3, hex('#4a6c80')); rectW(far, x + 6, y + 3, 2, 3, hex('#4a6c80')); rectW(far, x + 1, far.h - 12, 1, 3, hex('#5a5c60')); rectW(far, x + w - 2, far.h - 12, 1, 3, hex('#5a5c60')); }
+    const near = layer(NEAR, 58); for (let i = 0; i < 24; i++) { const q = hash2(i, 41), x = Math.floor(i * 68 + q * 34), h = Math.floor(24 + hash2(i, 42) * 18), l = Math.round((q - 0.5) * 9), k = Math.round((8 + hash2(i, 43) * 6) * 1.2); for (let z = 0; z < h; z++) rectW(near, x + Math.round(l * (z / h) ** 2), near.h - 4 - z, 2, 1, hex(z % 4 ? '#7c5c4c' : '#604438')); for (const [r, y, c] of [[1, 0, '#2c6458'], [0.86, -2, '#3c7c62'], [0.5, -4, '#5c9c6c']]) for (let a = -Math.round(k * r); a <= k * r; a++) { const t = Math.round(5 * r * Math.sqrt(1 - (a / (k * r + 0.5)) ** 2)); rectW(near, x + l + 1 + a - (y ? 1 : 0), near.h - 4 - h + y - t, 1, t + 2, hex(c)); } }
+    hills(near, 8, 4, 14, 8, ['#d4d08c', '#a8b470', '#90a464', '#7c9258']); for (let i = 0; i < 420; i++) { const x = Math.floor(hash2(i, 51) * NEAR), h = Math.floor(6 + hash2(i, 52) * 10); rectW(near, x, near.h - 6 - h, 1, h, hex(['#b4b468', '#8c9c50', '#c8bc78'][i % 3])); if (i % 4 === 0) rectW(near, x, near.h - 8 - h, 1, 4, hex('#7a5038')); }
+    return { sky: s, layers: [far, near] };
+  },
+  // Mattina di nebbia sullo scalo: gru a cavalletto, silos e pile di container.
+  scalo() {
+    const s = sky(['#5c7490', '#7088a0', '#8a9eb0', '#a6b4be', '#c4c4c0', '#dccdb8', '#ecd2ac']);
+    for (let i = 0; i < 8; i++) cloud(s, i * 130 + hash2(i, 1) * 50, 60 + hash2(i, 2) * 60, 80 + hash2(i, 3) * 70, ['#ccd4d8', '#b0bcc6', '#98a6b4'], i + 3); for (let i = 0; i < 9; i++) streak(s, i * 114 + hash2(i, 5) * 50, 122 + hash2(i, 6) * 28, 70 + hash2(i, 7) * 80, '#e8d4b8');
+    const crane = (L, x, h, w, c, l, k) => { const [C, B] = H([c, l]); rectW(L, x, L.h - h, w, 4, C); rectW(L, x, L.h - h, w, 1, B); for (let a = 0; a < w; a += 4) setW(L, x + a, L.h - h + 2, B); for (const q of [w * 0.24, w * 0.7]) { for (let z = 0; z < h - 3; z++) { rectW(L, Math.round(x + q - z * 0.04), L.h - 1 - z, 2, 1, C); rectW(L, Math.round(x + q + 7 + z * 0.04), L.h - 1 - z, 2, 1, C); } for (let z = 8; z < h - 6; z += 12) rectW(L, Math.round(x + q), L.h - z, 9, 1, C); } rectW(L, Math.round(x + w * 0.45), L.h - h + 4, 1, 13, C); rectW(L, Math.round(x + w * 0.45) - 6, L.h - h + 17, 13, 6, hex(k)); };
+    const far = layer(FAR, 92); hills(far, 14, 5, 8, 3, ['#a8b2bc', '#9ca8b4', '#94a0ae', '#8c98a8']); for (let i = 0; i < 10; i++) { const x = Math.floor(i * 116 + hash2(i, 11) * 40), n = 2 + Math.floor(hash2(i, 12) * 3), h = Math.floor(26 + hash2(i, 13) * 18); if (i % 3 === 1) crane(far, x, 62 + Math.floor(hash2(i, 14) * 16), 78, '#8494a4', '#a4b0bc', '#a08c84'); else for (let k = 0; k < n; k++) { rectW(far, x + k * 13, far.h - h, 12, h, hex('#8e9cac')); rectW(far, x + k * 13, far.h - h, 3, h, hex('#a6b2be')); rectW(far, x + k * 13 + 10, far.h - h, 2, h, hex('#7c8a9c')); discW(far, x + k * 13 + 6, far.h - h, 6, hex('#98a6b4'), (a, y) => y < far.h - h); } }
+    const near = layer(NEAR, 98), COL = ['#c8683a', '#3c7c88', '#b84a40', '#5c7ca4', '#d49a40', '#6c8a5c']; for (let i = 0; i < 8; i++) crane(near, Math.floor(i * 204 + hash2(i, 21) * 70), 72 + Math.floor(hash2(i, 22) * 20), 96, '#4c5668', '#74808f', COL[i % 6]);
+    for (let x = 0, i = 0; x < NEAR - 30; i++, x += 31) { const n = Math.floor(hash2(i >> 1, 23) * 4.4); for (let k = 0; k < n; k++) { const c = COL[Math.floor(hash2(i, k + 24) * 6)], X = x + Math.floor(hash2(i, k) * 3), y = near.h - 6 - (k + 1) * 11; rectW(near, X, y, 30, 11, hex(c)); rectW(near, X, y, 30, 1, mix(c, '#ffffff', 0.34)); rectW(near, X, y + 10, 30, 1, mix(c, '#1c2030', 0.5)); for (let a = 2; a < 29; a += 3) rectW(near, X + a, y + 2, 1, 7, mix(c, '#1c2030', 0.24)); } }
+    rectW(near, 0, near.h - 6, NEAR, 6, hex('#5c5a62')); rectW(near, 0, near.h - 6, NEAR, 1, hex('#8a8890')); for (let x = 0; x < NEAR; x += 34) { rectW(near, x, near.h - 14, 1, 9, hex('#3c4250')); setW(near, x, near.h - 15, hex(x % 68 ? '#ffb84a' : '#ff5a4a')); }
+    return { sky: s, layers: [far, near] };
+  },
+  // Aria tersa in quota: catene di cime una dietro l'altra e il bosco che sale.
+  crinale() {
+    const s = sky(['#1c5cb4', '#2f74c8', '#4c90d8', '#74ace4', '#9cc8ee', '#c4e0f4', '#e8f2f6']);
+    for (let i = 0; i < 7; i++) cloud(s, i * 146 + 20 + hash2(i, 1) * 60, 82 + hash2(i, 2) * 40, 46 + hash2(i, 3) * 60, ['#ffffff', '#e4eefa', '#bcd2ea'], i + 7);
+    const far = layer(FAR, 116); for (let i = 0; i < 8; i++) peak(far, i * 144 + 40 + (hash2(i, 9) - 0.5) * 50, 62 + hash2(i, 8) * 44, 66 + hash2(i, 7) * 26, ['#90a4cc', '#7c92bf', '#6480b0', '#ffffff', '#c8d8ee'], { seed: i + 2, snow: 0.5 });
+    for (let i = 0; i < 9; i++) peak(far, i * 128 + (hash2(i, 19) - 0.5) * 40, 34 + hash2(i, 18) * 22, 60 + hash2(i, 17) * 20, ['#8898a8', '#748698', '#5c7088', '#f4f9ff', '#c0d0e4'], { seed: i + 22, snow: 0.62 });
+    const mid = layer(MID, 52); hills(mid, 24, 13, 8, 4, ['#a4cc84', '#7cac6c', '#689a64', '#588a5c']); for (let i = 0; i < 90; i++) { const x = Math.floor(i * 15.6 + hash2(i, 3) * 12), h = Math.floor(22 + (n1(x, MID, 8, 4) - 0.5) * 26); if (n1(x, MID, 7, 9) > 0.44) pine(mid, x, mid.h - h + 3, 8 + hash2(i, 4) * 8, hex('#40785c'), hex('#5c946c')); }
+    for (const x of [310, 760, 1190]) { const y = mid.h - Math.floor(24 + (n1(x, MID, 8, 4) - 0.5) * 26) - 7; rectW(mid, x, y, 14, 9, hex('#a86c44')); rectW(mid, x + 10, y, 4, 9, hex('#7c4c34')); for (let k = 0; k < 6; k++) rectW(mid, x - 3 + k, y - k, 20 - k * 2, 1, hex(k > 2 ? '#ffffff' : '#c8d8ea')); rectW(mid, x + 3, y + 3, 3, 3, hex('#ffd87a')); }
+    const near = layer(NEAR, 62); for (let x = 4, i = 0; x < NEAR; i++, x += 9 + hash2(i, 3) * 17) pine(near, Math.floor(x), near.h - 4, Math.floor(18 + hash2(i, 4) ** 1.6 * 38), hex(i % 3 ? '#20604c' : '#1c5446'), hex('#3a8060'), i % 4 ? 0 : hex('#e8f2fa')); hills(near, 8, 4, 13, 6, ['#b8d890', '#7cac60', '#689c58', '#588c50']);
+    return { sky: s, layers: [far, mid, near] };
+  },
 };
 export const buildBackdrop = (theme) => (THEMES[theme] || THEMES.prato)();

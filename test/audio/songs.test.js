@@ -7,7 +7,7 @@ const { parseMML, parseChords, parseChord, SCALES, pitchClass } = await import('
 const { INSTRUMENTS } = await import('../../client/audio/synth.js');
 const { DRUMS } = await import('../../client/audio/drums.js');
 const { BEATS, FILLS } = await import('../../client/audio/beats.js');
-const { THEMES } = await import('/shared/constants.js');
+const { LANDS, THEMES } = await import('/shared/constants.js');
 
 const all = [...Object.values(SONGS), ...Object.values(JINGLES)];
 
@@ -22,14 +22,14 @@ test('MML: durate, ottave, punti, legature, battute incomplete', () => {
 });
 
 test('ci sono tutte le chiavi del contratto e durano 16-32 battute', () => {
-  assert.deepEqual(Object.keys(SONGS).sort(), ['menu', 'lobby', 'podio', 'battaglia', 'stella', ...THEMES].sort());
+  assert.deepEqual(Object.keys(SONGS).sort(), ['menu', 'lobby', 'podio', 'battaglia', 'stella', 'garage', 'duello', 'finalissima', ...THEMES, ...LANDS.map((l) => l.id)].sort());
   for (const s of Object.values(SONGS)) {
     const c = compileSong(s);
     assert.ok(c.bars >= 16 && c.bars <= 32, `${s.id}: ${c.bars}`);
     for (const ch of ['lead', 'bass', 'comp0', 'arp', 'drum']) assert.ok(c.events.some((e) => e.ch === ch), `${s.id} senza ${ch}`);
   }
   const moods = new Set(Object.values(SONGS).map((s) => `${s.bpm}${s.tonic}${s.scale}${s.inst.lead}`));
-  assert.equal(moods.size, 13);
+  assert.equal(moods.size, Object.keys(SONGS).length, 'ogni brano ha il suo carattere');
 });
 
 test('strumenti, ritmi e schemi esistono e hanno la lunghezza giusta', () => {

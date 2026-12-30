@@ -46,9 +46,9 @@ function penalty(m) {
   return p + Math.floor(Math.abs(dark / (n * n) - 0.5) * 20) * 10;
 }
 
-/** Testo → matrice quadrata di 0/1 (senza margine), o null se è troppo lungo. */
-export function qrMatrix(text) {
-  const bytes = new TextEncoder().encode(text), v = DATA.findIndex((d) => bytes.length <= d - 2);
+/** Testo → matrice quadrata di 0/1 (senza margine), o null se è troppo lungo. `room`: grande almeno come per un testo di tanti caratteri, se ci sta. */
+export function qrMatrix(text, room = 0) {
+  const bytes = new TextEncoder().encode(text), fit = (n) => DATA.findIndex((d) => n <= d - 2), v = Math.max(fit(bytes.length), fit(bytes.length) < 0 ? -1 : fit(room));
   if (v < 0) return null;
   const n = 21 + v * 4, bits = [];
   const put = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1); };

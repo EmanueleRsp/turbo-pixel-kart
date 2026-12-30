@@ -12,8 +12,11 @@ import { createLagProxy } from '../../tools/net-lag-proxy.mjs';
 import { SnapshotEncoder } from '../../shared/net/codec.js';
 import { encodeFrame } from '../../shared/net/protocol.js';
 import { config, players, sleep, until } from './helpers.js';
+import { NO_INPUT } from '../../shared/constants.js';
+import { POW } from '../../shared/sim/items/power.js';
 
 const { createClock } = await import('../../client/net/clock.js');
+const { createPredictor } = await import('../../client/net/predict.js');
 const { createRemote } = await import('../../client/net/remote.js');
 const { createNetSession } = await import('../../client/net/net-session.js');
 const { qrMatrix } = await import('../../client/net/qr.js');
@@ -64,6 +67,8 @@ test('codice QR: forma valida, e identico a quello controllato con un lettore ve
   let h = 0; for (const v of m.flat()) h = (Math.imul(h, 31) + v) >>> 0;
   assert.equal(h, 617733761);
   assert.equal(qrMatrix('x'.repeat(200)), null);
+  // Con un posto riservato la grandezza non cambia tra un link corto e uno lungo; un posto impossibile non toglie il codice.
+  assert.equal(qrMatrix('http://192.168.1.7:4242/#lobby', 48).length, qrMatrix('x'.repeat(48)).length); assert.equal(qrMatrix('http://192.168.1.7:4242', 500).length, 25);
 });
 
 test('flusso interrotto: una sola richiesta di ripartenza, e col fotogramma chiave si riprende', () => {
@@ -84,6 +89,14 @@ test('flusso interrotto: una sola richiesta di ripartenza, e col fotogramma chia
   on.frame(encodeFrame(0, null, next()), 333);
   assert.equal(s.remote.latest.tick, race.tick);
   s.destroy();
+});
+
+test('collegamento chiuso a gara in corso: la sessione lo dice, così il motivo si legge una volta sola, nella lobby', () => {
+  const start = () => { const on = {}, conn = { status: 'dentro', error: '', on: (type, fn) => { on[type] = fn; return () => {}; }, send() {}, sendBytes() {} }, cfg = config({ players: players(2) }); return { on, conn, s: createNetSession(conn, { race: 1, config: cfg, you: 0 }) }; };
+  const a = start(); a.conn.error = 'Il server è stato spento.'; a.on.status('chiuso');
+  assert.deepEqual([a.s.over, a.s.closed, a.s.reason], [true, true, 'Il server è stato spento.']);
+  const b = start(); b.on.status('fermo'); assert.deepEqual([b.s.over, b.s.closed, b.s.reason], [true, false, 'Collegamento perso.']);
+  a.s.destroy(); b.s.destroy();
 });
 
 test('rete finta: ritarda, ma non scambia mai l\'ordine dei dati', async (t) => {
@@ -119,7 +132,7 @@ for (const [name, net, lim] of NETS) {
   });
 }
 
-test('scheda nascosta: guida un bot, al ritorno si riallinea e riprende il volante', async (t) => {
+test('scheda nascosta: il kart si ferma ma resta suo, al ritorno si riallinea e riprende il volante', async (t) => {
   const app = createGameServer({ root: fileURLToPath(new URL('../../', import.meta.url)), sim: { createRace } });
   const port = await app.listen(0, '127.0.0.1');
   t.after(() => { stopAll(); return app.close(); });
@@ -129,13 +142,89 @@ test('scheda nascosta: guida un bot, al ritorno si riallinea e riprende il volan
   await sleep(500);
   const { race } = app.room.match, kart = race.karts[c.session.localIdxs[0]];
   c.paused = true;
-  await until(() => kart.bot, 5000, 'bot dopo tre secondi di silenzio');
+  await until(() => kart.awayT > 0 && kart.speed < 20, 8000, 'fermo dopo tre secondi di silenzio'); assert.equal(kart.bot, false);
   c.events.length = 0;
   c.paused = false;
-  await until(() => !kart.bot && c.session.driving, 3000, 'di nuovo alla guida');
+  await until(() => !kart.awayT && c.session.driving, 3000, 'di nuovo alla guida');
   await sleep(400);
   const lead = c.session.race.tick - race.tick;
   assert.ok(lead >= 0 && lead < 8, `anticipo dopo il ritorno: ${lead}`);
   assert.ok(Math.hypot(c.session.race.karts[kart.idx].x - kart.x, c.session.race.karts[kart.idx].y - kart.y) < 60);
   assert.ok(c.events.every((e) => e.tick > race.tick - 120), 'i suoni arretrati non si ascoltano');
+});
+
+test('previsione: chi attraversa un kart in tregua si scosta subito come sul server, senza correzioni a ogni istantanea', () => {
+  const worst = (near) => {
+    const make = () => createRace(config({ players: players(3), items: false })), truth = make(), mine = make(), input = { ...NO_INPUT, accel: true };
+    truth.setBot(0, false); mine.setBot(0, false);
+    while (truth.phase !== 'racing') { truth.step(); mine.step(); }
+    for (let i = 0; i < 240; i++) { truth.setInput(0, input); truth.step(); }
+    const [a, b] = truth.karts, side = { x: -Math.sin(a.ang) * 14, y: Math.cos(a.ang) * 14 };
+    Object.assign(b, { x: a.x + side.x, y: a.y + side.y, ang: a.ang, vx: a.vx, vy: a.vy, invT: 200 }); a.invT = 0;
+    const p = createPredictor(mine, 0, near ? { near: (i, t) => past.get(t)[i] } : {}), state = structuredClone(a); delete state.ai;
+    const past = new Map(); mine.karts.forEach((k, i) => { if (i) Object.assign(k, structuredClone({ ...truth.karts[i], ai: null })); });
+    p.reconcile(truth.tick, state, 0);
+    let max = 0;
+    for (let i = 0; i < 10; i++) { truth.setInput(0, input); truth.step(); past.set(truth.tick, truth.karts.map((k) => ({ x: k.x, y: k.y, z: k.z }))); p.advance(input); max = Math.max(max, Math.hypot(a.x - mine.karts[0].x, a.y - mine.karts[0].y)); }
+    return max;
+  };
+  const without = worst(false), withNear = worst(true);
+  assert.ok(without > 4, `la prova deve far scostare i kart: ${without}`); assert.ok(withNear < without / 3, `scarto ${withNear} contro ${without}`);
+});
+
+test('previsione: con la nuvola addosso si va piano subito, come sul server, e il conto scende anche tra uno stato e l\'altro', () => {
+  const make = () => createRace(config({ players: players(1), items: false }));
+  const truth = make(), mine = make(), input = { ...NO_INPUT, accel: true };
+  truth.setBot(0, false); mine.setBot(0, false);
+  while (truth.phase !== 'racing') { truth.step(); mine.step(); }
+  for (let i = 0; i < 300; i++) { truth.setInput(0, input); truth.step(); }
+  Object.assign(truth.karts[0], { cloudT: 120, shieldT: 60, crateT: 100, crateN: 6 });
+  truth.step();
+  const p = createPredictor(mine, 0), state = structuredClone(truth.karts[0]);
+  delete state.ai;
+  p.reconcile(truth.tick, state, 0);
+  for (let i = 0; i < 90; i++) { truth.setInput(0, input); truth.step(); p.advance(input); }
+  const a = truth.karts[0], b = mine.karts[0];
+  assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 0.5, `scarto ${Math.hypot(a.x - b.x, a.y - b.y)}`);
+  assert.deepEqual([b.cloudT, b.shieldT, b.crateT], [a.cloudT, a.shieldT, a.crateT]);
+});
+
+test('previsione: invisibile, il conto scende come sul server e riappare allo stesso tick', () => {
+  const make = () => createRace(config({ trackId: 'cortile', mode: 'battle', players: players(2) })), truth = make(), mine = make(), input = { ...NO_INPUT, accel: true };
+  for (const r of [truth, mine]) { r.setBot(0, false); r.setBot(1, false); while (r.phase !== 'racing') r.step(); }
+  Object.assign(truth.karts[0], { coins: 10, items: [{ id: 'velo', charges: 1 }, null] });
+  for (let i = 0; i < 4; i++) { truth.setInput(0, { ...input, item: i === 1 }); truth.step(); }
+  const k = truth.karts[0], p = createPredictor(mine, 0), state = structuredClone(k); delete state.ai;
+  assert.ok(k.veilT > 500 && k.pow);
+  p.reconcile(truth.tick, state, 0);
+  for (let i = 0; i < 545; i++) { truth.setInput(0, NO_INPUT); truth.step(); p.advance(NO_INPUT); assert.equal(mine.karts[0].veilT, k.veilT, `tick ${i}`); }
+  assert.equal(k.veilT, 0);
+});
+
+test('previsione: la bolla potenziata non scade nemmeno tra uno stato e l\'altro, e lo scatto potente dura uguale', () => {
+  const make = () => createRace(config({ players: players(1) })), truth = make(), mine = make(), input = { ...NO_INPUT, accel: true };
+  truth.setBot(0, false); mine.setBot(0, false);
+  while (truth.phase !== 'racing') { truth.step(); mine.step(); }
+  Object.assign(truth.karts[0], { coins: 10, items: [{ id: 'scudo', charges: 1 }, { id: 'peperone', charges: 1 }] });
+  for (let i = 0; i < 8; i++) { truth.setInput(0, { ...input, item: i % 4 === 1 }); truth.step(); }
+  const k = truth.karts[0];
+  assert.ok(k.shieldT > 0 && k.boostT > 0 && k.pow);
+  const p = createPredictor(mine, 0), state = structuredClone(k); delete state.ai;
+  p.reconcile(truth.tick, state, 0);
+  for (let i = 0; i < 90; i++) { truth.setInput(0, input); truth.step(); p.advance(input); }
+  const b = mine.karts[0];
+  assert.ok(Math.hypot(k.x - b.x, k.y - b.y) < 0.5, `scarto ${Math.hypot(k.x - b.x, k.y - b.y)}`);
+  assert.deepEqual([b.shieldT, b.boostT], [k.shieldT, k.boostT]);
+});
+
+test('previsione: con l\'inchiostro potenziato si tiene meno subito, come sul server, e un turbo lo lava via allo stesso tick', () => {
+  const make = () => createRace(config({ players: players(1) })), truth = make(), mine = make(), input = { ...NO_INPUT, accel: true, steer: 1 };
+  truth.setBot(0, false); mine.setBot(0, false);
+  while (truth.phase !== 'racing') { truth.step(); mine.step(); }
+  for (let i = 0; i < 100; i++) { truth.setInput(0, { ...input, steer: 0 }); truth.step(); }
+  const k = truth.karts[0]; Object.assign(k, { inkT: 200, pow: POW.inchiostro, boostT: 20, boostMul: 1.3, boostKind: 'pepper' }); truth.step();
+  const p = createPredictor(mine, 0), state = structuredClone(k); delete state.ai;
+  p.reconcile(truth.tick, state, 0);
+  for (let i = 0; i < 80; i++) { truth.setInput(0, input); truth.step(); p.advance(input); assert.equal(mine.karts[0].inkT, k.inkT, `tick ${i}`); }
+  assert.ok(Math.hypot(k.x - mine.karts[0].x, k.y - mine.karts[0].y) < 0.5);
 });

@@ -1,9 +1,10 @@
+import { PILOTI } from '../own.js';
 import { MODE, NO_INPUT } from '../../shared/constants.js';
 import { angleDiff, clamp } from '../../shared/math.js';
 
 export const players = (n, humans = 0) => Array.from({ length: n }, (_, i) => ({
-  id: i < humans ? `u${i}` : `b${i}`, name: `P${i}`, char: ['gatto', 'rana', 'robot', 'volpe', 'polpo', 'orso', 'drago', 'pinguino'][i % 8],
-  body: ['classico', 'freccia', 'bolla', 'carro', 'moto', 'fuoristrada'][i % 6], bot: i >= humans, skill: 0.6,
+  id: i < humans ? `u${i}` : `b${i}`, name: `P${i}`, char: PILOTI[i % 8],
+  body: ['classico', 'freccia', 'bolla', 'carro', 'moto', 'fuoristrada'][i % 6], hat: ['', 'crown', 'halo'][i % 3], eyes: ['dot', 'star'][i % 2], rarity: i % 5, paint: ['', 'oro'][i % 2], bot: i >= humans, skill: 0.6,
 }));
 export const config = (over = {}) => ({ trackId: 'prato', mode: MODE.RACE, cc: 100, seed: 7, items: true, players: players(12), ...over });
 

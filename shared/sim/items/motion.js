@@ -1,10 +1,14 @@
 // Movimento delle entità, tipo per tipo.
 import { DT, GRAVITY, SURF } from '../../constants.js';
 import { angleDiff, approach, clamp, wrapAngle } from '../../math.js';
-import { BLAST, CORONA, DISC_BOUNCES, FIRE_BOUNCES, SPEED, cruise } from './tuning.js';
+import { BLAST, CORONA, DISC_BOUNCES, FIRE_BOUNCES, LIFE, POWER, SPEED, bombBlast, cruise } from './tuning.js';
 import { advance, clearLine, hasPath, isHole, nearestSeg, pathAt, pathGap, signedGap, solids, surfOf, wallNormal } from './world.js';
-import { isActive, leaderOf } from './state.js';
+import { ENTITIES } from '../duel/entities.js';
+import { isActive, isJuggernaut, isSolid, leaderOf } from './state.js';
+import { mates } from '../teams.js';
+import { hitKart, isUntouchable } from '../kart.js';
 import { detonate, kill } from './spawn.js';
+import { canSee } from './veil.js';
 
 const STEP = 5;               // passo massimo contro i muri, spessi 12 unità
 const WALL_TOP = 34;          // sopra questa quota si passa oltre i muri
@@ -67,6 +71,7 @@ function ramp(race, e) {
 function bounceOrDie(race, e, max) {
   return (nrm) => {
     if (++e.n > max) { kill(race, e); return false; }
+    if (e.skip >= 0) e.skip = -1; // da un muro torna anche contro chi l'ha lanciato, come sempre
     reflect(e, nrm);
     e.ang = Math.atan2(e.vy, e.vx);
     race.emit('shellBounce', { k: -1, eid: e.eid, etype: e.type, x: e.x, y: e.y });
@@ -74,7 +79,7 @@ function bounceOrDie(race, e, max) {
   };
 }
 
-function stepLitter(race, e) { // buccia e moneta
+function stepLitter(race, e) { // ciò che resta a terra ad aspettare: buccia, moneta, cassa, ampolla
   if (e.state === 'terra' && !e.vx && !e.vy && !(e.z > 0)) return;
   slide(race, e, () => stop(e));
   if (!fall(race, e) || e.dead) return;
@@ -88,7 +93,7 @@ function stepBomb(race, e) {
     if (e.vz < -90) { e.vz *= -0.35; e.vx *= 0.45; e.vy *= 0.45; } else { e.vz = 0; e.state = 'terra'; }
   }
   if (e.state === 'terra') { e.vx = approach(e.vx, 0, Math.abs(e.vx) * 0.12 + 0.5); e.vy = approach(e.vy, 0, Math.abs(e.vy) * 0.12 + 0.5); }
-  if (e.ttl <= 1 && !e.dead) detonate(race, e, BLAST.bomba);
+  if (e.ttl <= 1 && !e.dead) detonate(race, e, bombBlast(e.pow));
 }
 
 function stepDisc(race, e) {
@@ -96,6 +101,26 @@ function stepDisc(race, e) {
   slide(race, e, bounceOrDie(race, e, DISC_BOUNCES));
   if (e.dead) return;
   if (fall(race, e)) e.vz = 0;
+}
+
+/**
+ * Il dischetto potente ha colpito `hit`: perde il potere e cerca il più vicino davanti alla sua corsa, puntando dove sarà; senza nessuno
+ * prosegue dritto. `mask`: chi ha già colpito; `skip`: chi l'ha lanciato, fino al prossimo muro.
+ */
+export function ricochet(race, e, hit) {
+  const own = race.karts[e.owner], speed = Math.hypot(e.vx, e.vy), course = Math.atan2(e.vy, e.vx);
+  e.pow = false; e.mask = 1 << hit.idx; e.skip = e.owner;
+  let best = POWER.leap, to = course;
+  for (const o of race.karts) {
+    if (o === hit || o === own || mates(own, o) || !isSolid(o) || isUntouchable(o) || !canSee(own, o) || Math.abs(o.z - e.z) > 20) continue;
+    const d = Math.hypot(o.x - e.x, o.y - e.y);
+    if (d >= best || Math.abs(angleDiff(Math.atan2(o.y - e.y, o.x - e.x), course)) > POWER.cone) continue;
+    let x = o.x, y = o.y;
+    for (let i = 0; i < 4; i++) { const eta = Math.hypot(x - e.x, y - e.y) / (speed || 1); x = o.x + o.vx * eta; y = o.y + o.vy * eta; }
+    if (clearLine(race.track, e.x, e.y, x, y)) { best = d; to = Math.atan2(y - e.y, x - e.x); }
+  }
+  e.ang = to; e.vx = Math.cos(to) * speed; e.vy = Math.sin(to) * speed;
+  race.emit('shellBounce', { k: -1, eid: e.eid, etype: e.type, x: e.x, y: e.y });
 }
 
 function stepFire(race, e) {
@@ -112,6 +137,8 @@ function stepHunter(race, e) {
   const { track } = race, t = race.karts[e.target], speed = Math.hypot(e.vx, e.vy), path = hasPath(track);
   let hover = false; // sostenuto dalla pista mentre la segue
   if (e.state !== 'dritto' && (!t || !isActive(t))) e.state = 'dritto';
+  // Il bersaglio è diventato invisibile: lo perde e tira dritto dove stava andando.
+  if (e.state !== 'dritto' && !canSee(race.karts[e.owner], t)) { e.state = 'dritto'; e.target = -1; e.ttl = Math.min(e.ttl, LIFE.cacciatoreDritto); }
   if (e.state !== 'dritto') {
     const d = Math.hypot(t.x - e.x, t.y - e.y);
     if (path) e.seg = nearestSeg(track, e.x, e.y, e.seg);
@@ -138,6 +165,15 @@ function stepHunter(race, e) {
   if (hover && isHole(surfOf(track, e.x, e.y))) { e.z = approach(e.z, 16, 2.5); e.vz = 0; } else if (fall(race, e)) e.vz = 0;
 }
 
+/** La corona potente vola bassa: chi incontra sulla strada del primo va in testacoda. */
+function sweep(race, e, lead) {
+  const own = race.karts[e.owner];
+  for (const o of race.karts) {
+    if (o === lead || o === own || mates(own, o) || !isSolid(o) || isJuggernaut(o) || Math.abs(o.z - e.z) > 40) continue;
+    if ((o.x - e.x) ** 2 + (o.y - e.y) ** 2 < POWER.sweep ** 2) hitKart(race, o, 'spin', { by: e.owner, item: 'corona' });
+  }
+}
+
 function stepCorona(race, e) {
   const { track } = race, base = cruise(race);
   if (e.state === 'volo') {
@@ -149,8 +185,9 @@ function stepCorona(race, e) {
     const c = pathAt(track, e.p);
     e.ox *= 0.94; e.oy *= 0.94;
     const px = e.x, py = e.y;
-    e.x = c.x + e.ox; e.y = c.y + e.oy; e.z = approach(e.z, CORONA.z, 1.5);
+    e.x = c.x + e.ox; e.y = c.y + e.oy; e.z = approach(e.z, e.pow ? POWER.coronaZ : CORONA.z, 1.5);
     e.vx = (e.x - px) / DT; e.vy = (e.y - py) / DT; e.ang = c.ang;
+    if (e.pow) sweep(race, e, lead);
     // In planata o su una scorciatoia il primo è lontano dal centro: vale anche l'ascissa raggiunta.
     if (Math.hypot(lead.x - e.x, lead.y - e.y) < CORONA.reach || gap < 24) { e.state = 'gira'; e.n = 0; e.vx = e.vy = 0; }
     return;
@@ -202,13 +239,15 @@ function turnBack(e) {
 const STEPPERS = {
   buccia: stepLitter, moneta: stepLitter, bomba: stepBomb, disco: stepDisc, fuoco: stepFire,
   cacciatore: stepHunter, corona: stepCorona, boomerang: stepBoomerang, esplosione() {},
+  cassa: stepLitter, ampolla: stepLitter,
 };
 
 export function stepEntities(race) {
   for (const e of race.entities) {
     if (e.dead) continue;
     e.t++;
-    STEPPERS[e.type](race, e);
-    if (!e.dead && --e.ttl <= 0) kill(race, e, e.type === 'esplosione');
+    const own = ENTITIES[e.type];
+    (own ? own.step : STEPPERS[e.type])?.(race, e);
+    if (!e.dead && --e.ttl <= 0) kill(race, e, e.type === 'esplosione' || !!own?.quiet);
   }
 }

@@ -9,10 +9,10 @@ const PARTS = { due, tre, quattro, coppa, battaglia, tocco, audio };
 const port = 4323 + Object.keys(PARTS).indexOf(part);
 const options = {
   tocco: { context: { hasTouch: true, isMobile: true }, viewport: { width: 844, height: 390 } },
-  audio: { args: ['--autoplay-policy=document-user-activation-required'] },
+  audio: { listen: false, args: ['--autoplay-policy=document-user-activation-required'] },
 }[part] || {};
 
-/** Dal titolo alla schermata d'ingresso della modalità `n` (0 coppa, 1 gara, 2 battaglia). */
+/** Dal titolo alla schermata d'ingresso della modalità `n` (0 coppa, 1 gara, 2 eliminazione, 3 battaglia). */
 async function toPlayers(g, n) {
   await g.begin(() => g.key('Enter')); await g.key('ArrowDown', 'Enter'); await g.wait(400);
   for (let i = 0; i < n; i++) await g.key('ArrowDown');
@@ -29,8 +29,11 @@ async function due(g) {
   await g.key('Space'); assert.deepEqual(await seats(g), ['k0']); await g.key('Space'); assert.equal(await g.at(), 'players', 'da solo non si prosegue'); await g.shot('02-uno');
   await g.key('Enter'); assert.deepEqual(await seats(g), ['k0', 'k1']); await g.key('Backspace'); assert.deepEqual(await seats(g), ['k0'], 'si può uscire'); await g.key('Enter', 'Enter');
   await g.until('class'); await g.key('Escape'); await g.until('players'); assert.deepEqual(await seats(g), ['k0', 'k1'], 'tornando i posti restano'); await g.key('Space'); await g.until('class');
-  await g.key('Enter'); await g.until('driver'); await g.key('ArrowLeft'); await g.wait(300);
+  await g.key('Enter'); await g.until('driver'); await g.wait(300);
+  for (let i = 0; i < 20 && await g.page.evaluate(() => tpk.app.save.profile.picks[0].char !== tpk.app.save.profile.picks[1].char); i++) { await g.key('ArrowLeft'); await g.wait(150); }
   const picks = await g.page.evaluate(() => tpk.app.save.profile.picks.map((p) => p.char)); assert.equal(picks[0], picks[1], 'stesso pilota ammesso'); await g.shot('03-stesso-pilota');
+  // Due righe sole, pilota e kart: G2 scende al kart e lo cambia
+  const kart = () => g.page.evaluate(() => tpk.app.save.profile.picks.slice(0, 2).map((p) => p.body)), was = await kart(); await g.key('ArrowDown', 'ArrowRight'); await g.wait(300); await g.shot('03b-kart'); const now = await kart(); assert.equal(now[0], was[0]); assert.notEqual(now[1], was[1]);
   await g.key('Space', 'Enter'); await g.until('track'); await g.key('Enter'); await g.until('rules'); await g.shot('04-regole'); await g.key('Enter'); await start(g);
   await g.page.keyboard.down('KeyW'); await g.page.keyboard.down('ArrowUp'); await g.wait(2200); await g.shot('05-gara'); assert.ok((await speeds(g)).every((v) => v > 60));
   await g.page.keyboard.up('KeyW'); await g.page.keyboard.up('ArrowUp');
@@ -101,7 +104,7 @@ async function coppa(g) {
 }
 
 async function battaglia(g) {
-  await toPlayers(g, 2); await plug(g, 'Pad A'); await g.key('Space', 'Enter'); await g.pad(0, 'A'); await g.pad(0, 'A'); await g.until('class'); await g.key('Enter'); await g.until('driver'); await g.key('Space', 'Enter'); await g.pad(0, 'A'); await g.until('track'); await g.key('Enter'); await g.until('rules');
+  await toPlayers(g, 3); await plug(g, 'Pad A'); await g.key('Space', 'Enter'); await g.pad(0, 'A'); await g.pad(0, 'A'); await g.until('class'); await g.key('Enter'); await g.until('driver'); await g.key('Space', 'Enter'); await g.pad(0, 'A'); await g.until('track'); await g.key('Enter'); await g.until('rules');
   await g.page.evaluate(() => { tpk.app.save.profile.battleBots = 1; }); await g.key('ArrowUp', 'ArrowUp', 'ArrowLeft'); await g.wait(200); await g.shot('01-regole-senza-bot');
   assert.equal(await g.page.evaluate(() => tpk.app.save.profile.battleBots), 0); await g.key('ArrowUp', 'Enter'); await g.until('race:run'); await g.wait(3500);
   assert.equal(await g.page.evaluate(() => tpk.current.session.race.karts.length), 3, 'solo gli umani'); await g.fast(25); await g.wait(500); await g.shot('02-battaglia');
@@ -115,7 +118,7 @@ async function battaglia(g) {
  */
 async function audio(g) {
   const cdp = await g.page.context().newCDPSession(g.page);
-  await g.page.goto('about:blank'); await g.page.goto(`http://127.0.0.1:${port}/`);
+  const { url } = g; await g.page.goto('about:blank'); await g.page.goto(url);
   const ask = async (expression) => (await cdp.send('Runtime.evaluate', { expression, returnByValue: true, userGesture: false })).result.value;
   const press = async (b) => { await ask(`pads.set(0, '${b}', true)`); await g.wait(120); await ask(`pads.set(0, '${b}', false)`); await g.wait(500); };
   const wait = async (expression) => { for (let i = 0; i < 100; i++) { if (await ask(expression)) return; await g.wait(300); } throw new Error(`mai vero: ${expression}`); };

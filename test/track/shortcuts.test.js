@@ -1,9 +1,10 @@
 // Le scorciatoie provate con la fisica vera: un peperoncino speso lì rende più che in strada; quelle "da turbo" senza turbo non regalano nulla.
+import { IO } from '../own.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TRACKS } from '../../shared/constants.js';
 import { angleDiff, clamp } from '../../shared/math.js';
-import { getTrack } from '../../shared/track/index.js';
+import { trackStates } from '../../shared/track/index.js';
 import { resample } from '../../shared/track/spline.js';
 import { applyBoost, createKart, stepKart } from '../../shared/sim/kart.js';
 import { relocate, sectorOf, updateLap } from '../../shared/sim/progress.js';
@@ -13,7 +14,7 @@ const mod = (a, n) => ((a % n) + n) % n;
 /** Tick impiegati da 250 unità prima dell'imbocco a 150 oltre l'uscita, per la strada o per la scorciatoia. */
 function time(track, cut, how, cc) {
   const out = { falls: 0, cuts: 0 }, race = { config: { cc, mode: 'race' }, track, karts: [], finishOrder: [], emit(t) { if (t === 'fall') out.falls++; } };
-  const k = createKart({ id: 'x', name: 'x', bot: false, char: 'gatto', body: 'classico' }, 0, race), n = track.path.length, L = track.length;
+  const k = createKart({ id: 'x', name: 'x', bot: false, char: IO, body: 'classico' }, 0, race), n = track.path.length, L = track.length;
   race.karts.push(k);
   const i0 = Math.round((mod(cut.s0 - 250, L) / L) * n) % n, a = track.line[i0], b = track.line[(i0 + 1) % n];
   k.x = a.x; k.y = a.y; k.ang = Math.atan2(b.y - a.y, b.x - a.x); k.lap = 1;
@@ -43,11 +44,10 @@ function time(track, cut, how, cc) {
   return { ...out, t: Infinity, x: k.x | 0, y: k.y | 0 };
 }
 
-for (const { id } of TRACKS) test(`${id}: scorciatoie`, () => {
-  const track = getTrack(id);
+for (const { id } of TRACKS) for (const track of new Set(trackStates(id))) test(`${id}, giro ${track.state}: scorciatoie`, () => {
   track.shortcuts.forEach((c, i) => {
     const road = time(track, c, 'strada', 100), plain = time(track, c, 'senza', 100), boost = time(track, c, 'turbo', 100), roadBoost = time(track, c, 'strada turbo', 100);
-    if (process.env.VERBOSO) console.log(id, i, c.needsBoost ? 'turbo' : 'libera', 'strada', road.t, 'strada+turbo', roadBoost.t, 'senza', plain.t, 'turbo', boost.t, 'cadute', plain.falls + boost.falls, 'tagli', plain.cuts + boost.cuts, plain.x ?? '', plain.y ?? '', boost.x ?? '', boost.y ?? '');
+    if (process.env.VERBOSO) console.log(id, track.state, c.id ?? i, c.needsBoost ? 'turbo' : 'libera', 'strada', road.t, 'strada+turbo', roadBoost.t, 'senza', plain.t, 'turbo', boost.t, 'cadute', plain.falls + boost.falls, 'tagli', plain.cuts + boost.cuts, plain.x ?? '', plain.y ?? '', boost.x ?? '', boost.y ?? '');
     assert.equal(plain.falls + boost.falls + plain.cuts + boost.cuts, 0, `${id} ${i}: ${JSON.stringify([plain, boost])}`);
     assert.ok(boost.t < roadBoost.t, `${id} ${i}: turbo speso qui ${boost.t}, speso in strada ${roadBoost.t}`);
     if (c.needsBoost) assert.ok(plain.t > road.t - 24, `${id} ${i}: troppo comoda anche senza turbo (${plain.t} contro ${road.t})`);

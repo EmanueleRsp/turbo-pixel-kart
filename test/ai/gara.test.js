@@ -1,9 +1,11 @@
 // I bot in gara: arrivano, non si fermano, usano tutto, hanno un'andatura onesta e costano poco.
+import { IO } from '../own.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CC, TICK, TRACKS } from '../../shared/constants.js';
+import { CC, CHARACTERS, TICK, TRACKS } from '../../shared/constants.js';
 import { thinkBot } from '../../shared/sim/ai.js';
 import { courseOf } from '../../shared/sim/ai/course.js';
+import { pilotOf } from '../../shared/sim/ai/persona.js';
 import { createRace } from '../../shared/sim/race.js';
 import { makeRace, playAs, run, toGo } from './helpers.js';
 
@@ -47,10 +49,15 @@ test('fanno vedere tutto il repertorio: derapate, acrobazie, monete, oggetti, sc
   for (const t of ['miniTurbo', 'trick', 'coin', 'boxHit', 'itemUse', 'itemHit', 'rocketStart']) assert.ok(seen.has(t), `manca ${t}`);
 });
 
+test('ognuno dei piloti ha un carattere suo', () => {
+  const seen = new Set(CHARACTERS.map((c) => { const p = pilotOf({ char: c.id }); for (const f of ['aggr', 'drift', 'greed', 'cuts', 'calm']) assert.ok(p[f] >= 0 && p[f] <= 1, `${c.id} ${f}`); assert.ok(Math.abs(p.lane) <= 1); return JSON.stringify(p); }));
+  assert.equal(seen.size, CHARACTERS.length);
+});
+
 test('chi è più bravo va più forte', () => {
   const wins = [0, 0];
   for (let seed = 1; seed <= 6; seed++) {
-    const race = createRace({ trackId: 'spiaggia', cc: 150, seed, items: false, players: Array.from({ length: 8 }, (_, i) => ({ id: `${i}`, name: '', char: 'gatto', body: 'classico', bot: true, skill: i % 2 ? 0.95 : 0.2 })) });
+    const race = createRace({ trackId: 'spiaggia', cc: 150, seed, items: false, players: Array.from({ length: 8 }, (_, i) => ({ id: `${i}`, name: '', char: IO, body: 'classico', bot: true, skill: i % 2 ? 0.95 : 0.2 })) });
     whole(race); wins[race.finishOrder[0] % 2]++;
   }
   assert.ok(wins[1] >= 5, `${wins}`);
@@ -143,4 +150,21 @@ test('chi si ritrova dentro una scorciatoia senza seguirla la percorre fino in f
       assert.ok(out, `${id}, scorciatoia ${c}`);
     }
   }
+});
+
+test('le monete a terra attirano chi le può prendere, mai chi le ha perse', () => {
+  const drive = (owner, side) => {
+    const race = toGo(makeRace({ track: 'prato', seed: 4, n: 2, items: false })), k = race.karts[1], path = race.track.path;
+    race.karts[0].out = true; // fuori gara: se raccoglie lui, chi ha perso le monete si scosta per non urtarlo, non per loro
+    run(race, 200); k.coins = 2;
+    if (owner !== null) for (let i = 0; i < 5; i++) {
+      const p = path[(k.seg + 14 + i) % path.length];
+      race.entities.push({ eid: 900 + i, type: 'moneta', x: p.x - Math.sin(p.ang) * side, y: p.y + Math.cos(p.ang) * side, z: 0, vx: 0, vy: 0, vz: 0, ang: 0, owner, ttl: 600, state: 'terra', target: -1, r: 9, t: 100 });
+    }
+    run(race, 60);
+    return [k.x, k.y];
+  };
+  const none = drive(null), sides = [-70, -45, -20, 20, 45, 70], moved = (owner) => sides.filter((side) => String(drive(owner, side)) !== String(none)).length;
+  assert.equal(moved(1), 0, 'le proprie non spostano la guida');
+  assert.ok(moved(0) > 0, 'quelle degli altri sì');
 });

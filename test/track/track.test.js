@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ARENAS, CC, GRAVITY, GRID, SURF, TRACKS, WORLD } from '../../shared/constants.js';
 import { angleDiff } from '../../shared/math.js';
-import { getTrack, hazardState, surfAt, trackPreview } from '../../shared/track/index.js';
+import { getTrack, hazardState, surfAt, trackPreview, trackStates } from '../../shared/track/index.js';
 import { buildTrack } from '../../shared/track/builder.js';
 import { buildArena } from '../../shared/track/arena.js';
 import { roadClearance } from '../../shared/track/walls.js';
@@ -28,8 +28,8 @@ test('campi e dimensioni del contratto', () => {
     for (const v of [...t.boxes, ...t.coins, ...t.scenery, ...t.starts, ...t.pads, ...t.ramps]) for (const n of Object.values(v)) assert.ok(typeof n !== 'number' || Number.isFinite(n), `${t.id}: numero non finito`);
   }
   for (const t of races) {
-    assert.ok(t.length >= 7000 && t.length <= 10500, `${t.id} lunga ${t.length}`);
-    assert.ok(t.coins.length >= 25 && t.coins.length <= 45, `${t.id}: ${t.coins.length} monete`);
+    assert.ok(t.length >= 7000 && t.length <= 15000, `${t.id} lunga ${t.length}`);
+    for (const s of trackStates(t.id)) { const n = s.coins.filter((c) => !c.off).length; assert.ok(n >= 25 && n <= 60, `${t.id}: ${n} monete`); }
     assert.ok(t.boxes.length >= 12); assert.ok(t.shortcuts.length >= 1); assert.ok(t.ramps.length >= 1 && t.pads.length >= 3 && t.hazards.length >= 4);
   }
 });
@@ -39,7 +39,7 @@ test('percorso chiuso, continuo, senza curve impossibili', () => {
     const q = at(t, i + 1), d = Math.hypot(q.x - p.x, q.y - p.y);
     assert.ok(d > 14 && d < 18, `${t.id} passo ${d} al campione ${i}`);
     assert.ok(Math.abs(angleDiff(q.ang, p.ang)) < 0.16, `${t.id} piega ${angleDiff(q.ang, p.ang)} al campione ${i}`);
-    assert.ok(p.hw >= 70 && p.hw <= 125);
+    assert.ok(p.hw >= 88 && p.hw <= 156);
     assert.ok(p.x - p.hw > 100 && p.y - p.hw > 100 && p.x + p.hw < WORLD - 100 && p.y + p.hw < WORLD - 100);
   });
 });
@@ -100,7 +100,9 @@ test('partenze valide', () => {
 });
 
 test('scatole e monete raggiungibili', () => {
-  for (const t of races) for (const [name, list] of [['scatola', t.boxes], ['moneta', t.coins]]) for (const b of list) {
+  // In ogni stato valgono solo quelle accese: le altre tengono il posto nell'elenco e possono stare dove adesso c'è il vuoto.
+  for (const t of races.flatMap((r) => trackStates(r.id))) for (const [name, list] of [['scatola', t.boxes], ['moneta', t.coins]]) for (const b of list) {
+    if (b.off) continue;
     assert.ok(drivable(t, b.x, b.y), `${t.id} ${name} in ${b.x | 0},${b.y | 0} su ${surfAt(t, b.x, b.y)}`);
     assert.ok(roadClearance(t.path, b.x, b.y) < -14 || t.shortcuts.some((c) => distToPolyline(c.pts, b.x, b.y) < c.hw), `${t.id} ${name} fuori percorso`);
     for (const o of t.scenery) if (o.solid) assert.ok(Math.hypot(o.x - b.x, o.y - b.y) > o.r + 6, `${t.id} ${name} dentro ${o.kind}`);

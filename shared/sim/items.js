@@ -10,12 +10,15 @@ import { itemOdds, pickItem, recoveryFrac } from './items/odds.js';
 import { giveRolling, putItem, reconcile, tickRoulette } from './items/slots.js';
 import { inputOf, isActive, itemState, kartState, rememberTimers, resetState, tickTimers } from './items/state.js';
 import { hasPath, signedGap } from './items/world.js';
+import { stepPower } from './items/power.js';
+import { POWER } from './items/tuning.js';
+import { isVeiled } from './items/veil.js';
 
 export { itemOdds };
 
 const WARN_EVERY = 15;
 const WARN_RED = 480, WARN_BLUE = 1100;
-const MAX_SCATTER = 3;
+const MAX_SCATTER = POWER.spill;
 
 /** Da chiamare con race.karts già creati. */
 export function initItems(race) {
@@ -77,5 +80,9 @@ export function stepItems(race) {
   warn(race);
   dropCoins(race);
   if (race.entities.some((e) => e.dead)) race.entities = race.entities.filter((e) => !e.dead);
-  for (const k of race.karts) rememberTimers(k, kartState(race, k));
+  for (const k of race.karts) {
+    const ks = kartState(race, k);
+    if (ks.last.veilT > 0 && !isVeiled(k) && isActive(k)) race.emit('veilOff', { k: k.idx }); // finita, colpito o ha attaccato
+    rememberTimers(k, ks); stepPower(race, k, ks);
+  }
 }

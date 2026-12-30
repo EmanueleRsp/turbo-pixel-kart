@@ -5,6 +5,7 @@
 //  - ogni altro campo passa dai dizionari generici di values.js;
 //  - il kart di chi riceve viaggia anche a precisione piena (OwnEncoder): serve a rieseguire stepKart da lì.
 import { TAU } from '../math.js';
+import { LOOK_KEYS } from '../look.js';
 import { ByteWriter, ByteReader } from './bytes.js';
 import { StringTable, writeDictDelta, readDictDelta } from './values.js';
 
@@ -27,19 +28,21 @@ const KART = [
   ['gliding', BOOL], ['pitch', NUM, 64], ['trickOk', NUM, 1], ['trickT', TIMER], ['spinT', TIMER], ['spinKind', NAME],
   ['invT', TIMER], ['squashT', TIMER], ['starT', TIMER], ['shrinkT', TIMER], ['bulletT', TIMER], ['inkT', TIMER], ['ghostT', TIMER],
   ['plantT', TIMER], ['pepperT', TIMER], ['startCharge', NUM, 1], ['stallT', TIMER], ['respawnT', TIMER], ['wrongWay', NUM, 1],
-  ['finished', BOOL], ['finishTick', NUM, 1], ['lapStart', NUM, 1], ['balloons', NUM, 1], ['score', NUM, 1], ['out', BOOL], ['bot', BOOL],
+  ['finished', BOOL], ['finishTick', NUM, 1], ['lapStart', NUM, 1], ['balloons', NUM, 1], ['score', NUM, 1], ['out', BOOL], ['bot', BOOL], ['outRound', NUM, 1],
+  ['quit', BOOL], ['gone', BOOL], ['awayT', TIMER],
+  ['crateT', TIMER], ['crateN', NUM, 1], ['shieldT', TIMER], ['cloudT', TIMER], ['veilT', TIMER], ['pow', NUM, 1],
 ];
 const ENTITY = [
   ['x', NUM, 16], ['y', NUM, 16], ['ang', ANGLE], ['z', NUM, 8], ['vx', NUM, 4], ['vy', NUM, 4], ['vz', NUM, 4],
   ['ttl', TIMER], ['r', NUM, 4], ['t', NUM, 1],
 ];
 // Campi che ai client non servono (o che conoscono già dalla configurazione).
-const SKIP_KART = new Set([...KART.map((f) => f[0]), 'idx', 'id', 'name', 'char', 'body', 'color', 'skill', 'ai', 'prevItem',
+const SKIP_KART = new Set([...KART.map((f) => f[0]), 'idx', 'id', 'name', 'char', 'body', ...LOOK_KEYS, 'color', 'team', 'skill', 'ai', 'prevItem',
   'items', 'roulette', 'held', 'orbit',
   // stato interno della fisica: serve solo a chi prevede, che lo riceve da OwnEncoder
   'prevDrift', 'glideT', 'wallT', 'safeS', 'cutT', 'wrongT', 'outT', 'tricked']);
 const SKIP_ENTITY = new Set([...ENTITY.map((f) => f[0]), 'eid', 'type']);
-const SKIP_OWN = new Set(['idx', 'id', 'name', 'char', 'body', 'color', 'skill', 'ai']);
+const SKIP_OWN = new Set(['idx', 'id', 'name', 'char', 'body', ...LOOK_KEYS, 'color', 'team', 'skill', 'ai']);
 const SKIP_EVENT = new Set(['type', 'k', 'x', 'y', 'tick']);
 const PHASES = ['countdown', 'racing', 'finished'];
 
@@ -163,6 +166,8 @@ function writeHead(w, race) {
   w.varu(Math.max(0, Math.round(race.countdown || 0)));
   w.varu(Math.max(0, Math.round(race.timeLeft || 0)));
   w.varu(Math.max(0, Math.round(race.hazardTick ?? race.tick)));
+  w.u8(race.trackState ?? 1);
+  w.varu(Math.max(0, Math.round(race.stateWarn || 0)));
 }
 
 function writeBody(w, b, race, dt) {
@@ -264,7 +269,7 @@ export class SnapshotEncoder {
 export class SnapshotDecoder {
   constructor() { this.b = null; }
 
-  /** → {tick, phase, countdown, timeLeft, hazardTick, karts, entities, boxes, coinsT, finishOrder, events} con oggetti sempre nuovi. */
+  /** → {tick, phase, countdown, timeLeft, hazardTick, trackState, stateWarn, karts, entities, boxes, coinsT, finishOrder, events} con oggetti sempre nuovi. */
   decode(bytes) {
     const r = bytes instanceof ByteReader ? bytes : new ByteReader(bytes);
     const key = r.u8() === 1;
@@ -273,7 +278,7 @@ export class SnapshotDecoder {
     if (!b) throw new RangeError('delta senza fotogramma chiave');
     const { st } = b;
     st.read(r);
-    const f = { tick: r.varu(), phase: PHASES[r.u8()], countdown: r.varu(), timeLeft: r.varu(), hazardTick: r.varu() };
+    const f = { tick: r.varu(), phase: PHASES[r.u8()], countdown: r.varu(), timeLeft: r.varu(), hazardTick: r.varu(), trackState: r.u8(), stateWarn: r.varu() };
     const dt = key ? 0 : Math.max(0, f.tick - b.tick);
     b.tick = f.tick;
     f.karts = [];

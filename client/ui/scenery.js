@@ -10,6 +10,8 @@ const PALETTES = {
   notte: { sky: ['#0c0a24', '#141238', '#1e1c52', '#2c2a70', '#443c90', '#7058b8'], sun: '#e8f0ff', far: '#241f56', near: '#17133c', grass: ['#1f3a4c', '#1c3445'], tar: ['#2e2c4a', '#2a2844'], line: '#8ae8f0', cloud: '#3a3480', stars: true },
 };
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+/** Colline e prati innevati nelle feste d'inverno: [prato, colline vicine], quanto. */
+const SNOW = { natale: ['#e6f0fa', 0.8], capodanno: ['#e6f0fa', 0.55] };
 const cache = new Map();
 
 const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
@@ -60,12 +62,22 @@ function buildCloud(color, seed) {
   return c;
 }
 
-function get(name) {
-  let s = cache.get(name);
+const blend = (a, b, k) => { const [x, y] = [hex(a), hex(b)]; return `#${x.map((v, i) => Math.round(v + (y[i] - v) * k).toString(16).padStart(2, '0')).join('')}`; };
+/** L'ora del giorno, imbiancata se la stagione lo vuole; di notte la neve resta scura. */
+function snowy(p, season) {
+  const [white, k] = SNOW[season] || [];
+  if (!white) return p;
+  const tone = blend(white, p.sky[2], p.stars ? 0.5 : 0.16);
+  return { ...p, grass: p.grass.map((c, i) => blend(blend(c, tone, k), '#40507a', i * 0.05)), near: blend(p.near, tone, k * 0.6) };
+}
+
+function get(name, season = '') {
+  const key = `${name}|${SNOW[season] ? season : ''}`;
+  let s = cache.get(key);
   if (!s) {
-    const p = PALETTES[name];
+    const p = snowy(PALETTES[name], season);
     s = { p, sky: buildSky(p), far: buildHills(p.far, 1.3, 16, 20), near: buildHills(p.near, 4.1, 10, 10), clouds: [2, 5, 7].map((n) => buildCloud(p.cloud, n)) };
-    cache.set(name, s);
+    cache.set(key, s);
   }
   return s;
 }
@@ -76,8 +88,8 @@ export function roadAt(y, t) {
   return { x: W / 2 + Math.sin(t * 0.22) * far * far * 90, hw: 6 + d * 1.25 };
 }
 
-export function drawRoad(ctx, name, t, { speed = 7 } = {}) {
-  const { p, sky, far, near, clouds } = get(name);
+export function drawRoad(ctx, name, t, { speed = 7, season = '' } = {}) {
+  const { p, sky, far, near, clouds } = get(name, season);
   ctx.drawImage(sky, 0, 0);
   clouds.forEach((c, i) => { const x = ((i * 190 + t * (3 + i)) % (W + 80)) - 70; ctx.drawImage(c, Math.round(x), 22 + i * 19); });
   const turn = Math.sin(t * 0.22) * 40 + t * 1.5;
@@ -110,20 +122,30 @@ export function drawVeil(ctx, alpha = 0.5) {
 
 /** Fondale condiviso dalle schermate: resta in moto passando dall'una all'altra e sfuma tra le ore del giorno. */
 export function createBackdrop() {
-  let cur = 'tramonto', old = null, mix = 1;
+  let cur = 'tramonto', old = null, mix = 1, season = '', bits = [], art = null;
+  /** Pezzi della festa in caduta lenta dietro ai pannelli. */
+  function drawBits(ctx, t) {
+    for (let i = 0; i < 44 && bits.length; i++) {
+      const list = bits[i % bits.length], p = (t * (0.05 + (i % 5) * 0.012) + i * 0.377) % 1, img = art.toCanvas(list[Math.floor(t * 6 + i) % list.length]);
+      ctx.drawImage(img, Math.round(((i * 83) % W) + Math.sin(t * 0.8 + i) * 9 - img.width / 2), Math.round(-14 + p * (H + 28)));
+    }
+  }
   return {
     t: 0,
+    /** `id`: festa dell'anno, '' per nessuna. */
+    setSeason(id, a) { season = id; art = a; bits = id ? a.seasonBits() : []; },
     set(name) { if (name !== cur) { old = cur; cur = name; mix = 0; } },
     update(dt) { this.t += dt; mix = Math.min(1, mix + dt / 0.25); },
     draw(ctx) {
       if (mix < 1 && old) {
-        drawRoad(ctx, old, this.t);
+        drawRoad(ctx, old, this.t, { season });
         ctx.save();
         // La nuova ora entra dall'alto con un taglio netto: niente dissolvenze, che sporcherebbero la palette.
         ctx.beginPath(); ctx.rect(0, 0, W, Math.round(H * mix)); ctx.clip();
-        drawRoad(ctx, cur, this.t);
+        drawRoad(ctx, cur, this.t, { season });
         ctx.restore();
-      } else drawRoad(ctx, cur, this.t);
+      } else drawRoad(ctx, cur, this.t, { season });
+      if (bits.length) drawBits(ctx, this.t);
     },
   };
 }

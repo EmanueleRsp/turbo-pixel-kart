@@ -1,5 +1,5 @@
 // Un collegamento: limiti di frequenza e dimensione, messaggi incomprensibili, battito e latenza.
-import { BIN, LIMITS, CLOSE, parseMessage, decodeInputs } from '../shared/net/protocol.js';
+import { BIN, LIMITS, CLOSE, parseMessage, parseSignal, decodeInputs } from '../shared/net/protocol.js';
 import { ByteWriter } from '../shared/net/bytes.js';
 
 const HELLO_MS = 6000;
@@ -7,11 +7,12 @@ const DEAD_MS = 9000;               // senza risposta al battito il collegamento
 const MAX_BUFFER = 4 * 1024 * 1024; // un client che non legge non deve riempire la memoria
 
 export class Connection {
-  constructor(ws, room, { now = () => performance.now() } = {}) {
-    this.ws = ws; this.room = room; this.now = now;
-    this.member = null; this.ping = 0; this.lastPong = now();
-    this.tokens = LIMITS.burst; this.refill = now(); this.strikes = 0; this.closed = false;
-    this.helloTimer = setTimeout(() => { if (!this.member) this.close(CLOSE.ABUSE); }, HELLO_MS);
+  /** `own`: sta giocando sul computer dove gira il server. `from`: il suo indirizzo. */
+  constructor(ws, room, { now = () => performance.now(), own = false, from = '' } = {}) {
+    this.ws = ws; this.room = room; this.now = now; this.own = own; this.from = from;
+    this.member = null; this.ask = null; this.ping = 0; this.lastPong = now();
+    this.tokens = LIMITS.burst; this.refill = now(); this.strikes = 0; this.signals = LIMITS.signals; this.signalAt = now(); this.offers = new Map(); this.closed = false;
+    this.helloTimer = setTimeout(() => { if (!this.member && !this.ask) this.close(CLOSE.ABUSE); }, HELLO_MS);
     ws.on('message', (data, binary) => this.onMessage(data, binary));
     // Anche i battiti nativi contano nella quota: una raffica costa quanto una di messaggi.
     ws.on('ping', () => { if (!this.closed && !this.allowed()) this.close(CLOSE.ABUSE); });
@@ -24,11 +25,12 @@ export class Connection {
   json(o) { this.text(JSON.stringify(o)); }
   send(bytes) { if (this.ws.readyState === 1) this.ws.send(bytes); }
   buffered() { return this.ws.bufferedAmount; }
-  close(code) {
+  /** `why`: un nome da mostrare insieme al motivo. */
+  close(code, why = '') {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.helloTimer);
-    this.ws.close(code);
+    this.ws.close(code, why);
     // Chi non risponde alla chiusura non deve restare appeso.
     setTimeout(() => this.ws.terminate(), 2000).unref();
   }
@@ -39,6 +41,15 @@ export class Connection {
     this.refill = t;
     if (this.tokens < 1) return false;
     this.tokens--;
+    return true;
+  }
+  /** La quota delle offerte della chat vocale: si riempie in un minuto. */
+  signal() {
+    const t = this.now();
+    this.signals = Math.min(LIMITS.signals, this.signals + (t - this.signalAt) / 60000 * LIMITS.signals);
+    this.signalAt = t;
+    if (this.signals < 1) return false;
+    this.signals--;
     return true;
   }
   strike() { if (++this.strikes > LIMITS.strikes) this.close(CLOSE.ABUSE); }
@@ -57,12 +68,22 @@ export class Connection {
       if (!packet) return this.strike();
       return this.room.input(this.member, packet);
     }
-    const msg = data.length <= LIMITS.json ? parseMessage(data.toString('utf8')) : null;
+    const text = data.toString('utf8');
+    // Un messaggio oltre LIMITS.json può essere solo un 'rtc': la quota la tiene room.relay().
+    if (data.length > LIMITS.json) {
+      if (!this.member) return this.strike();
+      const sig = parseSignal(text);
+      if (!sig) return this.strike();
+      return this.room.handle(this.member, sig) ? undefined : this.strike();
+    }
+    const msg = parseMessage(text);
     if (!msg) return this.strike();
     if (!this.member) {
+      // Chi aspetta che gli aprano può solo rinunciare.
+      if (this.ask) { if (msg.t === 'leave') this.close(1000); return undefined; }
       if (msg.t !== 'hello') return this.strike();
       clearTimeout(this.helloTimer);
-      this.member = this.room.join(this, msg);
+      this.room.join(this, msg);
       return undefined;
     }
     if (msg.t === 'hello' || !this.room.handle(this.member, msg)) this.strike();
@@ -86,6 +107,7 @@ export class Connection {
     this.closed = true;
     clearTimeout(this.helloTimer);
     if (this.member) this.room.drop(this.member, this);
-    this.member = null;
+    if (this.ask) this.room.withdraw(this.ask);
+    this.member = this.ask = null;
   }
 }

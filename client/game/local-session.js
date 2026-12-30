@@ -2,9 +2,11 @@
 import { TICK, PHASE, MODE, NO_INPUT } from '/shared/constants.js';
 import { lerp, lerpAngle, dist2 } from '/shared/math.js';
 import { createRace } from '/shared/sim/race.js';
+import { createTally } from '/shared/progress/tally.js';
 import { createRecorder, createGhost } from './ghost.js';
 
 const STEP_MS = 1000 / TICK;
+const HURRY_MS = 11;             // avanti veloce: quanto calcolo per fotogramma
 const MAX_CATCHUP_MS = 130;      // dopo un blocco la gara riprende da dov'era, non corre a recuperare
 const TELEPORT2 = 90 * 90;       // oltre questa distanza in un tick è una ricomparsa: niente interpolazione
 const BUTTONS = ['accel', 'brake', 'drift', 'item', 'look'];
@@ -16,6 +18,7 @@ export function createLocalSession(config, localIdxs, { ghost: packedGhost = nul
   const trial = config.mode === MODE.TRIAL;
   const ghost = trial ? createGhost(packedGhost) : null;
   const recorder = trial ? createRecorder() : null;
+  const tally = localIdxs.length ? createTally(race) : null;   // senza persone (la gara del titolo) non c'è nulla da contare
   const inputs = localIdxs.map(() => ({ ...NO_INPUT }));
   const latch = localIdxs.map(() => ({}));
   const prev = race.karts.map((k) => ({ x: k.x, y: k.y, z: k.z, ang: k.ang }));
@@ -41,8 +44,9 @@ export function createLocalSession(config, localIdxs, { ghost: packedGhost = nul
     });
     const before = race.phase;
     race.step();
+    tally?.step();
     if (before === PHASE.COUNTDOWN && race.phase !== PHASE.COUNTDOWN) goTick = race.tick;
-    if (race.events.length) events.push(...race.events);
+    for (const e of race.events) { e.tick = race.tick; events.push(e); }
     if (recorder && goTick !== null) recorder.sample(race.karts[localIdxs[0]], race.tick - goTick);
     if (ghost) updateDelta();
   }
@@ -67,7 +71,7 @@ export function createLocalSession(config, localIdxs, { ghost: packedGhost = nul
     if (g.ended) return null;
     const boost = g.boost ? 10 : 0;
     return Object.assign(ghostView, race.karts[localIdxs[0]], {
-      idx: race.karts.length, id: 'fantasma', name: 'Fantasma', char: ghost.char, body: ghost.body, color: undefined, bot: true, isGhost: true, ghostT: 60,
+      idx: race.karts.length, id: 'fantasma', name: 'Fantasma', char: ghost.char, body: ghost.body, ...ghost.look, color: undefined, bot: true, isGhost: true, ghostT: 60,
       x: g.x, y: g.y, z: g.z, ang: g.ang, steer: g.steer, drift: g.drift, driftLv: 0, gliding: g.gliding, onGround: g.onGround,
       boostT: boost, spinT: 0, squashT: 0, starT: 0, shrinkT: 0, bulletT: 0, inkT: 0, invT: 0, plantT: 0, pepperT: 0, respawnT: 0, stallT: 0,
       held: null, orbit: null, items: [null, null], rank: 0, finished: false, out: false,
@@ -75,9 +79,14 @@ export function createLocalSession(config, localIdxs, { ghost: packedGhost = nul
   }
 
   const session = {
-    kind: 'local', race, track: race.track, localIdxs, config,
+    kind: 'local', race, states: race.states, localIdxs, config,
     paused: false,
     ghost, ghostDelta: null,       // secondi: negativo = in vantaggio sul fantasma
+    hurry: false,                  // avanti veloce fino alla fine, per chi è già fuori
+    earned: null,                  // {outcome, rewards} dopo l'arrivo
+    outcome: (about) => tally.outcome(about),
+    /** Pista dello stato attuale: cambia durante la gara. */
+    get track() { return race.track; },
     get recorder() { return recorder; },
     get goTick() { return goTick; },
 
@@ -90,9 +99,16 @@ export function createLocalSession(config, localIdxs, { ghost: packedGhost = nul
     update(nowMs) {
       if (dead) return;
       if (last === null || session.paused) { last = nowMs; return; }
+      if (session.hurry && race.phase === PHASE.RACING) {
+        const until = performance.now() + HURRY_MS;
+        do step(); while (race.phase === PHASE.RACING && performance.now() < until);
+        last = nowMs; acc = 0; events = events.filter((e) => e.type === 'raceOver' || e.type === 'eliminated');
+        return;
+      }
       acc += Math.min(MAX_CATCHUP_MS, Math.max(0, nowMs - last));
       last = nowMs;
-      while (acc >= STEP_MS) { acc -= STEP_MS; step(); }
+      while (acc >= STEP_MS && !race.rule?.hold) { acc -= STEP_MS; step(); }
+      if (race.rule?.hold) acc = 0;                // una lezione aspetta che si prema il tasto: il tempo non passa
     },
     frame() {
       const a = Math.min(1, acc / STEP_MS);
@@ -105,7 +121,7 @@ export function createLocalSession(config, localIdxs, { ghost: packedGhost = nul
       });
       return {
         tick: race.tick, time: (race.tick - 1 + a) / TICK, phase: race.phase, countdown: race.countdown,
-        karts, entities, boxes: race.boxes, coinsT: race.coinsT, race,
+        karts, entities, boxes: race.boxes, coinsT: race.coinsT, trackState: race.trackState, stateWarn: race.stateWarn, race,
       };
     },
     drainEvents() { const e = events; events = []; return e; },

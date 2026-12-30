@@ -1,5 +1,6 @@
 // Audio del gioco: musica chiptune, stacchi, effetti e motori, tutto sintetizzato. Contratto: docs/CONTRATTI.md, sezione 6.
 import { MODE } from '/shared/constants.js';
+import { leadingTeam } from '/shared/sim/teams.js';
 import { createMaster } from './synth.js';
 import { Music } from './music.js';
 import { SfxPlayer } from './sfx.js';
@@ -16,16 +17,18 @@ const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
 export function createAudio({ makeContext } = {}) {
   let ctx = null, master = null, music = null, sfx = null, motors = null, broken = false, suspended = false;
   const vol = { music: 0.7, sfx: 0.8 };
+  const DUCK = 0.2, DUCK_SFX = 0.4;           // quanto resta della musica e degli effetti mentre si parla in chat vocale: 14 e 8 dB in meno
+  let ducked = false, duckedSfx = false;
   let wanted = null;                          // musica chiesta prima dello sblocco
   let roulette = [];                          // prossimo scatto della rotella, per giocatore locale
   let stars = new Set();                      // giocatori locali con la stella attiva
 
-  const applyVolumes = () => {
+  const applyVolumes = (tau = 0.03) => {
     if (!master) return;
     const t = ctx.currentTime;
     // Percezione logaritmica: il quadrato rende il cursore uniforme all'orecchio.
-    master.music.gain.setTargetAtTime(vol.music ** 2 * 0.95, t, 0.03);
-    master.sfx.gain.setTargetAtTime(vol.sfx ** 2 * 1.1, t, 0.03);
+    master.music.gain.setTargetAtTime(vol.music ** 2 * 0.95 * (ducked ? DUCK : 1), t, tau);
+    master.sfx.gain.setTargetAtTime(vol.sfx ** 2 * 1.1 * (duckedSfx ? DUCK_SFX : 1), t, tau);
   };
 
   function build() {
@@ -56,6 +59,9 @@ export function createAudio({ makeContext } = {}) {
     if (ranks.length) api.jingle(verdict(Math.min(...ranks), count));
   }
 
+  /** Coi cristalli non c'è classifica: o si sono presi tutti o no. */
+  const crystalsOver = (race) => { stars.clear(); music.setStar(false); api.jingle(race.rule?.left === 0 ? 'vittoria' : 'sconfitta'); };
+
   const api = {
     get ready() { return !!ctx && ctx.state === 'running'; },
 
@@ -73,7 +79,7 @@ export function createAudio({ makeContext } = {}) {
     handleEvents(events, session, frame) {
       if (!ctx || !events?.length) return;
       const karts = frame?.karts || session?.race?.karts || [], localIdxs = session?.localIdxs || [];
-      const info = { karts, localIdxs, theme: session?.track?.theme };
+      const info = { karts, localIdxs, seats: session?.spectator ? [] : localIdxs, theme: session?.track?.theme };
       // Ultimo giro e arrivo hanno il loro stacco: il suono del giro ci finirebbe sopra, stonato.
       const fanfare = new Set(events.filter((e) => e.type === 'finalLap' || e.type === 'finish').map((e) => e.k));
       for (const e of events) {
@@ -83,7 +89,8 @@ export function createAudio({ makeContext } = {}) {
           if (s) sfx.play(s.name, s);
         }
         if (local) api.localEvent(e, session, karts.length);
-        else if (e.type === 'raceOver' && session?.race?.config?.mode === MODE.BATTLE) battleOver(localIdxs.map((i) => karts[i]?.rank).filter(Boolean), karts.length);
+        else if (e.type === 'raceOver' && session?.race?.config?.mode === MODE.CRYSTALS) crystalsOver(session.race);
+        else if (e.type === 'raceOver' && session?.race?.config?.mode === MODE.BATTLE) battleOver(localIdxs.map((i) => (karts[i]?.team != null ? (karts[i].team === leadingTeam(session.race) ? 1 : karts.length) : karts[i]?.rank)).filter(Boolean), karts.length);
       }
     },
 
@@ -102,9 +109,10 @@ export function createAudio({ makeContext } = {}) {
       }
     },
 
-    updateEngines(frame, localIdxs) {
+    /** `seats`: chi gioca qui, se non sono i kart che si ascoltano da vicino. */
+    updateEngines(frame, localIdxs, seats) {
       if (!audible() || !frame) return;
-      motors.update(frame, localIdxs);
+      motors.update(frame, localIdxs, seats);
       const now = ctx.currentTime;
       localIdxs.forEach((idx, n) => {
         const k = frame.karts[idx], turning = k?.roulette && (k.roulette[0] > 0 || k.roulette[1] > 0);
@@ -121,6 +129,12 @@ export function createAudio({ makeContext } = {}) {
       if (m !== undefined) vol.music = clamp01(m);
       if (s !== undefined) vol.sfx = clamp01(s);
       applyVolumes();
+    },
+    /** Fa posto a chi parla, giù in fretta e su con calma: la musica se parla chiunque, effetti e motori solo se si sente qualcun altro (`heard`), o il proprio microfono li farebbe andare su e giù. */
+    duck(on, heard = false) {
+      if (on === ducked && heard === duckedSfx) return;
+      const down = (on && !ducked) || (heard && !duckedSfx);
+      ducked = on; duckedSfx = heard; applyVolumes(down ? 0.06 : 0.35);
     },
     suspend() { suspended = true; if (ctx?.state === 'running') ctx.suspend?.()?.catch?.(() => {}); },
     resume() { suspended = false; wake(); },

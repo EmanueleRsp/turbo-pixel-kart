@@ -12,6 +12,10 @@ export const HAZARD_KINDS = Object.freeze({
   fiammata:    { r: 24, hit: 'tumble', move: 'jet',    period: 240, on: 96, warn: 50 },
   auto:        { r: 25, hit: 'tumble', move: 'route',  speed: 135 },
   asteroide:   { r: 28, hit: 'tumble', move: 'patrol', period: 420, rest: 0.05, fly: 10 },
+  masso:       { r: 28, hit: 'tumble', move: 'route',  speed: 185 },
+  medusa:      { r: 20, hit: 'spin',   move: 'patrol', period: 380, rest: 0.04, fly: 12 },
+  carrellino:  { r: 26, hit: 'tumble', move: 'route',  speed: 165 },
+  slitta:      { r: 24, hit: 'tumble', move: 'route',  speed: 210 },
 });
 
 const cyc = (tick, period, phase) => { const t = (tick / period + phase) % 1; return t < 0 ? t + 1 : t; };

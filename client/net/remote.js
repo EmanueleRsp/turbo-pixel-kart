@@ -104,6 +104,8 @@ export function createRemote() {
       if (o) { out.x += o.x; out.y += o.y; out.z = Math.max(0, out.z + o.z); out.ang = wrapAngle(out.ang + o.ang); }
       return k;
     },
+    /** Dov'era davvero, senza ciò che si sta ancora riassorbendo a video: per i conti della previsione. */
+    truth(idx, tick, out) { kartPose(idx, tick, out); return out; },
     entities(tick) {
       const a = frames[around(tick)];
       if (!a) return [];

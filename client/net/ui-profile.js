@@ -1,33 +1,44 @@
-// «Chi sei»: nome, pilota e kart. Le scelte arrivano agli altri subito, senza conferma.
-import { CHARACTERS, KARTS } from '/shared/constants.js';
+// La scheda del pilota: nome, pilota e kart. Le scelte arrivano agli altri subito, senza conferma.
+import { PILOT } from '../ui/words-own.js';
+import { KARTS } from '/shared/constants.js';
 import { cleanName } from '/shared/net/protocol.js';
-import { C, plate, board, rect, chip, statBar, drawKart, shadowBlob } from '../ui/kit.js';
+import { isPlainName } from '/shared/net/lan.js';
+import { C, plate, board, rect, chip, drawKart, ride, shadowBlob, wrapText } from '../ui/kit.js';
+import { pilotOf, pilotGrid, pilotVoice, bubble, statRow, STATS, createKartGrid, usableKarts, drawKartLine } from '../ui/pilots.js';
 import { createFocus } from '../ui/focus.js';
 import { createNameField, drawField } from './ui-parts.js';
 
-const STATS = [['speed', 'Velocità'], ['accel', 'Scatto'], ['weight', 'Peso'], ['handling', 'Sterzo'], ['traction', 'Tenuta']];
 // Con il solo gamepad non si può scrivere: il pulsante propone un nome.
 const NICKS = ['Saetta', 'Turbina', 'Pistone', 'Sgommata', 'Cometa', 'Bullo', 'Peperino', 'Razzo', 'Ciclone', 'Fulmina', 'Marmitta', 'Zampa', 'Vortice', 'Tornante'];
 const FIELD = { x: 12, y: 38, w: 206, h: 25 };
 
-/** `me`: {name, char, body}, modificato sul posto; `changed()` a ogni modifica. */
-export function createProfileView({ art, input, audio, chrome, me, changed, done }) {
+/**
+ * `me`: {name, char, body}, modificato sul posto; `changed()` a ogni modifica. `dress(char)`: che cosa indossa quel pilota. `back`: che cosa fa
+ * Esc, se non è come «Fatto». `account()`: di chi sono i kart vinti; `lent()`: se quelli da vincere si prestano. `garage`: apre il Garage; senza, il pulsante non c'è.
+ * `plain()`: il nome che resta a chi non ne scrive uno; nel campo non compare, così si scrive subito il proprio.
+ */
+export function createProfileView({ art, input, audio, chrome, me, changed, done, back = done, dress = () => ({}), account = () => null, lent = () => false, garage = null, plain = null, title = `${PILOT} e kart`, go = 'Fatto', backLabel = 'Indietro' }) {
   const nav = createFocus({ input, audio });
   const shown = {};
   let t = 0, focusSoon = false, spin = 0, set = null, setKey = '', since = 0, nick = Math.floor(performance.now()) % NICKS.length;
   const field = createNameField({
-    onChange: (v) => { me.name = cleanName(v); changed(); },
+    onChange: (v) => { me.name = cleanName(v) || (plain?.() ?? ''); changed(); },
     onDone: (key) => { nav.sel = key === 'Escape' ? 'name' : `c:${me.char}`; input.flush(); },
   });
+  const kartGrid = createKartGrid({ art }), usable = () => (lent() ? KARTS : usableKarts(account()));
   nav.sel = 'name';
 
+  const rider = () => ({ ...me, ...dress(me.char) });
   const statsOf = () => {
-    const c = CHARACTERS.find((e) => e.id === me.char).stats, k = KARTS.find((e) => e.id === me.body).stats;
+    const c = pilotOf(me.char).stats, k = KARTS.find((e) => e.id === me.body).stats;
     return Object.fromEntries(STATS.map(([id]) => [id, c[id] + k[id]]));
   };
   function kartSet() {
-    const key = `${me.char}/${me.body}`;
-    if (setKey !== key && (!set || t - since > 0.09)) { set = art.kart(me.char, me.body); setKey = key; }
+    const who = rider(), key = `${me.char}/${me.body}/${JSON.stringify(dress(me.char))}`;
+    if (setKey !== key && (!set || t - since > 0.09)) {
+      if (set && !setKey.startsWith(`${me.char}/`)) pilotVoice(audio, me.char);
+      set = ride(art, who); setKey = key;
+    }
     return set;
   }
   function pick(kind, id) {
@@ -38,64 +49,55 @@ export function createProfileView({ art, input, audio, chrome, me, changed, done
   }
 
   return {
-    enter() { t = 0; field.value = me.name; nav.sel = me.name ? 'go' : 'name'; focusSoon = !me.name && (input.device === 'keyboard' || input.device === 'mouse'); },
+    /** `sel`: su che pulsante si torna. */
+    enter({ sel } = {}) { t = 0; const blank = !me.name || isPlainName(me.name); field.value = blank ? '' : me.name; nav.sel = sel || (blank ? 'name' : 'go'); focusSoon = nav.sel === 'name' && blank && (input.device === 'keyboard' || input.device === 'mouse'); },
     leave() { field.hide(); },
     update(dt) {
       t += dt; spin = (spin + dt * 7) % 24;
       // Senza ancora un nome si può scrivere subito (il campo esiste solo dopo il primo disegno).
       if (focusSoon && t > 0.1) { focusSoon = false; field.focus(); }
-      if (field.focused) { nav.sel = 'name'; return; }
+      if (field.typing(input.pointer())) { nav.sel = 'name'; return; }
       const ev = nav.update();
       if (!ev) return;
-      if (ev.type === 'back') { done(); return; }
+      if (ev.type === 'back') { back(); return; }
       const [kind, id] = (ev.id || '').split(':');
       if (kind === 'c' || kind === 'k') {
-        pick(kind, id);
-        if (ev.type === 'ok') nav.sel = kind === 'c' ? `k:${me.body}` : 'go';
+        const can = kind === 'c' || usable().some((k) => k.id === id);
+        if (can) pick(kind, id);
+        if (ev.type === 'ok') { if (can) nav.sel = kind === 'c' ? `k:${me.body}` : 'go'; else audio.sfx('menuBack'); }
       } else if (ev.type === 'ok' && kind === 'name') {
         if (input.device === 'pad') { me.name = field.value = NICKS[nick++ % NICKS.length]; changed(); } else field.focus();
-      } else if (ev.type === 'ok' && kind === 'go') done();
+      } else if (ev.type === 'ok' && kind === 'garage') garage();
+      else if (ev.type === 'ok' && kind === 'go') done();
     },
     draw(ctx) {
       nav.begin();
-      chrome.header(ctx, nav, 'Chi sei', { accent: C.pink, t });
+      chrome.header(ctx, nav, title, { accent: C.pink, t, help: 'profile' });
       const canvas = ctx.canvas, sel = nav.zone('name', FIELD.x, FIELD.y, FIELD.w, FIELD.h);
-      field.place(canvas, FIELD.x, FIELD.y, FIELD.w, FIELD.h);
+      if (chrome.covered) field.hide(); else field.place(canvas, FIELD.x, FIELD.y, FIELD.w, FIELD.h);
       drawField(ctx, art, { ...FIELD, value: field.focused ? field.value : me.name, sel, focused: field.focused, caret: field.caret, t, hint: input.device === 'pad' ? 'A: un nome a caso' : 'Scrivi il tuo nome' });
 
-      CHARACTERS.forEach((c, i) => {
-        const x = 12 + (i % 4) * 52, y = 69 + Math.floor(i / 4) * 42, on = me.char === c.id, foc = nav.zone(`c:${c.id}`, x, y, 49, 40), up = foc ? 1 : 0;
-        plate(ctx, x, y - up, 48, 38, { sel: foc, screws: false, ...(on && !foc ? { fill: C.pink, light: C.cream, shade: C.wine } : {}) });
-        chip(ctx, x + 7, y + 2 - up, 34, 32, on || foc ? C.night : C.ink, 2);
-        ctx.drawImage(art.portrait(c.id, 32), x + 8, y + 2 - up);
-      });
-      KARTS.forEach((k, i) => {
-        const x = 12 + (i % 3) * 69, y = 155 + Math.floor(i / 3) * 49, on = me.body === k.id, foc = nav.zone(`k:${k.id}`, x, y, 66, 46), up = foc ? 1 : 0;
-        plate(ctx, x, y - up, 66, 45, { sel: foc, screws: false, ...(on && !foc ? { fill: C.pink, light: C.cream, shade: C.wine } : {}) });
-        chip(ctx, x + 4, y + 3 - up, 58, 28, on || foc ? C.night : C.ink, 2);
-        ctx.save(); ctx.beginPath(); ctx.rect(x + 4, y + 3 - up, 58, 28); ctx.clip();
-        drawKart(ctx, art, { frames: [art.kartAt(me.char, k.id, foc ? spin : 14)] }, 0, x + 33, y + 27 - up, 1);
-        ctx.restore();
-        art.text(ctx, k.name, x + 33, y + 33 - up, { color: on || foc ? C.ink : C.cream, shadow: null, align: 'center', font: 'small' });
-      });
+      pilotGrid(ctx, art, nav, rider(), 12, 68, C.pink, 34);
+      kartGrid(ctx, nav, { who: me, usable: usable(), x0: 12, y0: 173, pitch: 27, color: C.pink, spin, side: [garage ? 'garage' : 'go', 'go', 'go'] });
 
-      const c = CHARACTERS.find((e) => e.id === me.char), k = KARTS.find((e) => e.id === me.body), px = 230;
-      board(ctx, px, 38, 240, 178, { accent: C.pink });
-      art.text(ctx, c.name, px + 120, 46, { color: C.yellow, shadow: C.ink, align: 'center', font: 'big' });
-      art.text(ctx, c.desc, px + 120, 62, { color: C.sand, shadow: null, align: 'center', font: 'small' });
-      for (let r = 0; r < 10; r++) { const hw = Math.round(46 * Math.sqrt(1 - ((r - 4.5) / 5.5) ** 2)); rect(ctx, px + 62 - hw, 164 + r, hw * 2, 1, r % 2 ? C.violet : C.plum); }
-      shadowBlob(ctx, px + 62, 168, 38);
-      drawKart(ctx, art, kartSet(), spin, px + 62, 169, 1);
-      art.text(ctx, k.name, px + 62, 186, { color: C.cream, shadow: null, align: 'center', font: 'small' });
+      const c = pilotOf(me.char), px = 230;
+      board(ctx, px, 34, 240, 152, { accent: C.pink });
+      // Nome e descrizione stanno accanto al kart, non sopra: Rullo e cappelli alti arrivano in cima al riquadro.
+      art.text(ctx, c.name, px + 122, 41, { color: C.yellow, shadow: C.ink, font: 'big' });
+      wrapText(art, c.desc, 112, { font: 'small' }).forEach((l, i) => art.text(ctx, l, px + 122, 56 + i * 11, { color: C.sand, shadow: C.ink, font: 'small' }));
+      bubble(ctx, art, c.quip, px + 122, 82, 108, { tail: 92, minH: 38 });
+      for (let r = 0; r < 10; r++) { const hw = Math.round(46 * Math.sqrt(1 - ((r - 4.5) / 5.5) ** 2)); rect(ctx, px + 60 - hw, 143 + r, hw * 2, 1, r % 2 ? C.violet : C.plum); }
+      shadowBlob(ctx, px + 60, 147, 38);
+      drawKart(ctx, art, kartSet(), spin, px + 60, 148, 1);
       const s = statsOf();
-      STATS.forEach(([id, label], i) => {
-        shown[id] = (shown[id] ?? s[id]) + (s[id] - (shown[id] ?? s[id])) * 0.25;
-        art.text(ctx, label, px + 118, 96 + i * 17, { color: C.sand, shadow: null, font: 'small' });
-        statBar(ctx, px + 166, 97 + i * 17, shown[id], { color: C.pink });
-      });
-      chrome.button(ctx, nav, 'go', 'Fatto', px + 55, 224, 130, 24, { font: 'big', color: C.orange });
+      for (const [id] of STATS) shown[id] = (shown[id] ?? s[id]) + (s[id] - (shown[id] ?? s[id])) * 0.25;
+      statRow(ctx, art, shown, px + 8, 166, 45, C.pink);
+      const said = nav.sel?.startsWith('k:') ? nav.sel.slice(2) : me.body;
+      drawKartLine(ctx, art, px + 120, 189, said, account(), usable(), lent());
+      if (garage) chrome.button(ctx, nav, 'garage', 'Personalizza', px, 211, 117, 28);
+      chrome.button(ctx, nav, 'go', go, px + (garage ? 123 : 60), 211, 117, 28, { font: 'big', color: C.orange });
       if (field.focused) chrome.footer(ctx, [['Invio', 'Conferma il nome']]);
-      else chrome.footer(ctx, [['arrows', 'Scegli'], ['ok', 'Conferma'], ['back', 'Alla stanza']]);
+      else chrome.footer(ctx, [['arrows', 'Scegli'], ['ok', 'Conferma'], ['back', backLabel]]);
       nav.end();
     },
   };

@@ -26,6 +26,7 @@ export function battleHit(race, k, by, item) {
     k.out = true;
     k.outTick = race.tick;
     k.held = k.orbit = null;
+    k.crateT = k.crateN = k.shieldT = k.cloudT = k.veilT = 0;
     k.items = [null, null];
     k.roulette = [0, 0];
     k.vx = k.vy = k.vz = k.speed = 0;
@@ -36,9 +37,9 @@ export function battleHit(race, k, by, item) {
 /** Fa scorrere il tempo; true quando la battaglia è finita. */
 export function stepBattle(race) {
   race.timeLeft = Math.max(0, race.timeLeft - 1);
-  const alive = race.karts.filter((k) => !k.out);
+  const alive = race.karts.filter((k) => !k.out), sides = new Set(alive.map((k) => k.team ?? `da solo ${k.idx}`));
   const humans = race.karts.some((k) => !k.bot);
   // Con tutti gli umani eliminati non si resta a guardare i bot fino allo scadere: otto secondi e si chiude.
   race.humansOutT = humans && !alive.some((k) => !k.bot) ? race.humansOutT + 1 : 0;
-  return race.timeLeft === 0 || (race.karts.length > 1 && alive.length <= 1) || alive.length === 0 || race.humansOutT > 480;
+  return race.timeLeft === 0 || (race.karts.length > 1 && sides.size <= 1) || alive.length === 0 || race.humansOutT > 480;
 }

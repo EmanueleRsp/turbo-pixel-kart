@@ -2,6 +2,7 @@
 import { bmp, set, get, poly, rect, hex, mix, shade, trim } from './pix.js';
 import { mat, Model, bake, render, FRONT_LIGHT } from './solid.js';
 import { star } from './objects.js';
+import { WORD, ornament } from './logo-own.js';
 
 /** Lettere del marchio: poligoni su griglia 10×12, con eventuali fori. */
 const L = {
@@ -11,6 +12,7 @@ const L = {
   B: [[[0, 0], [7.6, 0], [9.6, 1.9], [9.6, 4.4], [8.4, 5.8], [10, 7.4], [10, 10], [8, 12], [0, 12]], [[3.5, 2.7], [3.5, 4.7], [5.8, 4.7], [6.3, 4.2], [6.3, 3.2], [5.8, 2.7]], [[3.5, 7.2], [3.5, 9.3], [6, 9.3], [6.6, 8.8], [6.6, 7.7], [6, 7.2]]],
   O: [[[2.6, 0], [7.4, 0], [10, 2.6], [10, 9.4], [7.4, 12], [2.6, 12], [0, 9.4], [0, 2.6]], [[4.1, 3], [3.5, 3.6], [3.5, 8.4], [4.1, 9], [5.9, 9], [6.5, 8.4], [6.5, 3.6], [5.9, 3]]],
   P: [[[0, 0], [7.6, 0], [10, 2.3], [10, 6], [7.6, 8.3], [3.5, 8.3], [3.5, 12], [0, 12]], [[3.5, 2.8], [3.5, 5.5], [6, 5.5], [6.6, 4.9], [6.6, 3.4], [6, 2.8]]],
+  S: [[[2.2, 0], [9.4, 0], [9.4, 3], [4, 3], [3.5, 3.5], [3.5, 4.1], [4, 4.6], [7.6, 4.6], [10, 6.8], [10, 9.8], [7.8, 12], [0.4, 12], [0.4, 9], [6, 9], [6.5, 8.5], [6.5, 7.9], [6, 7.4], [2.4, 7.4], [0, 5.2], [0, 2.2]]],
   I: [[[0, 0], [3.6, 0], [3.6, 12], [0, 12]]],
   X: [[[0, 0], [4, 0], [5, 3], [6, 0], [10, 0], [7.2, 6], [10, 12], [6, 12], [5, 9], [4, 12], [0, 12], [2.8, 6]]],
   E: [[[0, 0], [9, 0], [9, 3], [3.5, 3], [3.5, 4.6], [8, 4.6], [8, 7.4], [3.5, 7.4], [3.5, 9], [9, 9], [9, 12], [0, 12]]],
@@ -43,7 +45,7 @@ function stamp(b, m, x0, y0, { bands, edge, side, depth, light }) {
     set(b, x0 + x, y0 + y, c);
   }
 }
-/** Marchio 252×112 circa: TURBO in corsa su una fascia a scacchi, PIXEL KART sotto. */
+/** Marchio 252×112 circa: TURBO in corsa su una fascia a scacchi, sotto la seconda parola del gioco e KART, con il suo eventuale ornamento (logo-own.js). */
 export function logoBmp() {
   const b = bmp(300, 140);
   // Scie di velocità alle spalle della scritta.
@@ -54,9 +56,10 @@ export function logoBmp() {
   poly(b, [[20, top - 3], [286, top - 3 - 266 * K], [278, top + H + 3 - 258 * K], [12, top + H + 3]], '#150f2b');
   poly(b, [[24, top], [282, top - 258 * K], [275, top + H - 251 * K], [17, top + H]], (x, y) => { const v = y - top + (x - 20) * K, r = v < 8 ? Math.floor(v / 4) : v >= H - 8 ? Math.floor((v - H + 8) / 4) : -1; return r < 0 ? mid : cols[(Math.floor((x + v * 0.2) / 4) + r) & 1]; });
   stamp(b, t, 48, 12, { bands: ['#fff27a', '#ffd83a', '#ffb224', '#ff7e22', '#f0482c'], edge: '#150f2b', side: '#8f1d3f', depth: 6, light: '#fffbe0' });
-  const p = word('PIXEL', 2.1, 2.1, 0.2, 1.4), k = word('KART', 2.1, 2.1, 0.2, 1.4);
+  const p = word(WORD, 2.1, 2.1, 0.2, 1.4), k = word('KART', 2.1, 2.1, 0.2, 1.4);
   stamp(b, p, 40, 89, { bands: ['#dffcff', '#8aeef8', '#3fc4f0', '#2f8ae8'], edge: '#150f2b', side: '#1e3f98', depth: 3, light: '#ffffff' });
   stamp(b, k, 158, 84, { bands: ['#ffe0f0', '#ff9ac8', '#ff5a94', '#e8354a'], edge: '#150f2b', side: '#8f1d3f', depth: 3, light: '#ffffff' });
+  ornament?.(b);
   // Scintille a croce sugli spigoli.
   for (const [x, y, r] of [[252, 15, 6], [60, 70, 4], [248, 84, 4]]) for (let q = -r; q <= r; q++) { const c = hex(Math.abs(q) < r * 0.5 ? '#ffffff' : '#fff27a'); set(b, x + q, y, c); set(b, x, y + q, c); if (Math.abs(q) < 2) { set(b, x + q, y + 1, c); set(b, x + q, y - 1, c); } }
   return trim(b);
@@ -73,6 +76,7 @@ export function cupBmp(id, rank = 1) {
   m.pair((s) => { const pts = []; for (let i = 0; i <= 10; i++) { const a = -1.5 + i * 0.32; pts.push([s * (11.4 + Math.cos(a) * 7.6), 0, 24 + Math.sin(a) * 6.4, 1.5]); } m.chain(g, pts); });
   if (id === 'saetta') { m.prism(e, 0.6, -12.4, 27.4, [[-1.4, 0], [4, 0], [1, -6], [-4.4, -6]], 2.6); m.prism(e, -0.4, -12, 21.6, [[0.6, 1.6], [5.4, 1.6], [-3.6, -7.4]], 2.6); }
   else if (id === 'peperoncino') { m.chain(e, [[-3, -12.2, 26, 2.8], [-2.4, -12.4, 22.4, 2.6], [0.4, -12, 19, 2], [4, -11, 17.4, 0.9]]); m.chain(mat('#3f9e3a'), [[-3.2, -12.2, 28.4, 1.6], [-1.6, -12.4, 30, 0.8]]); }
+  else if (id === 'bussola') { m.cyl(e, 0, -11.2, 23, 7, 2.6, { axis: 'y' }); m.cyl(mat('#fff4d8'), 0, -12.4, 23, 5.4, 1.4, { axis: 'y' }); for (const [c, k] of [['#d8322e', 1], ['#3a4468', -1]]) m.prism(mat(c), 0, -13.6, 23, [[-1.9, 0], [1.9, 0], [0, 6 * k]], 1.6, { rot: [0, 24, 0] }); }
   else star(m, base, 0, -11.6, 22.6, 6.4, 3, 2);
   return trim(render(bake(m), { w: 70, h: 80, ax: 35, ay: 70, ppu: 1.35, pitch: 12, edge: 3, light: FRONT_LIGHT }));
 }
